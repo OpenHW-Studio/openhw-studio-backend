@@ -69,3 +69,4 @@ ENV PORT=5001
 ENV ROLE=compiler
 
 CMD ["npm", "start"]
+# Trigger compiler-worker rebuild
