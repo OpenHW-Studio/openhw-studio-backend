@@ -82,9 +82,9 @@ jobs:
       - name: Clean Caches, Old Runner Files & Unlinked Volumes
         if: inputs.clean_caches_and_runner == true
         run: |
-          echo "=== Clearing Arduino sketch caches (~3.8 GB) ==="
-          rm -rf /opt/openhw/backend/persistent-data/data/arduino-cache/sketches/* 2>/dev/null || true
-          rm -rf /opt/openhw/backend/persistent-data/data/arduino-cache-hw/sketches/* 2>/dev/null || true
+          echo "=== Clearing legacy Arduino sketch caches, libraries & hotpool (~3.9 GB, root-owned) via Docker ==="
+          docker run --rm -v /opt/openhw/backend/persistent-data/data:/data mongo:6.0 \
+            rm -rf /data/arduino-cache /data/arduino-cache-hw /data/libraries /data/hotpool 2>/dev/null || true
 
           echo "=== Clearing old GitHub runner tarballs & old externals (keeping active 2.338.2) ==="
           rm -f /home/admin/frontend-runner/actions-runner-linux-x64-*.tar.gz 2>/dev/null || true
