@@ -1,0 +1,115 @@
+name: Server Diagnostics & Safe Cleanup
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_safe_cleanup:
+        description: 'Run safe Docker cleanup (prunes stopped containers, unused images, build cache; NEVER touches volumes)'
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  diagnose:
+    name: Inspect Server Disk, Caches & Containers
+    runs-on: self-hosted
+    steps:
+      - name: Filesystem, Inodes & Memory
+        run: |
+          echo "=== df -h ==="
+          df -h
+          echo ""
+          echo "=== df -i (inodes) ==="
+          df -i
+          echo ""
+          echo "=== free -h (RAM / Swap / tmpfs) ==="
+          free -h
+
+      - name: Full Disk Breakdown (/, /var/lib, /var/log, /var/cache, /opt, /home)
+        run: |
+          if sudo -n true 2>/dev/null; then SUDO="sudo"; else SUDO=""; fi
+
+          echo "=== Top-level / ==="
+          $SUDO du -xhd1 / 2>/dev/null | sort -hr | head -n 20 || true
+          echo ""
+          echo "=== /var/lib (33GB area) ==="
+          $SUDO du -xhd1 /var/lib 2>/dev/null | sort -hr | head -n 25 || true
+          echo ""
+          echo "=== /var/log & journald ==="
+          $SUDO journalctl --disk-usage 2>/dev/null || true
+          $SUDO du -xhd1 /var/log 2>/dev/null | sort -hr | head -n 20 || true
+          echo ""
+          echo "=== /var/cache ==="
+          $SUDO du -xhd1 /var/cache 2>/dev/null | sort -hr | head -n 15 || true
+          echo ""
+          echo "=== /opt/openhw ==="
+          $SUDO du -xhd3 /opt/openhw 2>/dev/null | sort -hr | head -n 25 || true
+          echo ""
+          echo "=== /home & Runner Workspace ==="
+          $SUDO du -xhd2 /home 2>/dev/null | sort -hr | head -n 20 || true
+
+      - name: Largest Directories & Files (>50MB) on /
+        run: |
+          if sudo -n true 2>/dev/null; then SUDO="sudo"; else SUDO=""; fi
+
+          echo "=== Top 25 largest directories on / ==="
+          $SUDO du -xh / 2>/dev/null | sort -hr | head -n 25 || true
+          echo ""
+          echo "=== Largest individual files (>50MB) on / ==="
+          $SUDO find / -xdev -type f -size +50M -exec ls -lh {} + 2>/dev/null | sort -k5 -hr | head -n 25 || true
+
+      - name: Docker Disk Usage, Volumes & Container Logs
+        run: |
+          if sudo -n true 2>/dev/null; then SUDO="sudo"; else SUDO=""; fi
+
+          echo "=== docker system df -v ==="
+          docker system df -v || true
+          echo ""
+          echo "=== Docker Volumes Breakdown ==="
+          $SUDO du -xhd1 /var/lib/docker/volumes 2>/dev/null | sort -hr || true
+          echo ""
+          echo "=== Largest Docker Container JSON Logs ==="
+          $SUDO ls -lhS /var/lib/docker/containers/*/*-json.log 2>/dev/null | head -n 15 || true
+          echo ""
+          echo "=== Containers ==="
+          docker ps -a --format "table {{.Names}}\t{{.Status}}\t{{.Size}}" || true
+
+      - name: Compiled Firmware & Library Cache Usage
+        run: |
+          if sudo -n true 2>/dev/null; then SUDO="sudo"; else SUDO=""; fi
+
+          echo "=== Host persistent-data (/opt/openhw/backend/persistent-data) ==="
+          $SUDO du -xhd3 /opt/openhw/backend/persistent-data 2>/dev/null | sort -hr | head -n 30 || echo "Not found"
+          echo ""
+          echo "=== Inside openhw-compiler-worker (/app/temp firmware cache & /app/data library cache) ==="
+          docker exec openhw-compiler-worker sh -c '
+            df -h /app/temp /app/data 2>/dev/null || true
+            echo "--- /app/data ---"
+            du -xhd3 /app/data 2>/dev/null | sort -hr | head -n 20 || true
+            echo "--- /app/temp ---"
+            du -xhd2 /app/temp 2>/dev/null | sort -hr | head -n 20 || true
+          ' 2>&1 || echo "openhw-compiler-worker not running"
+          echo ""
+          echo "=== Inside openhw-backend (/app/temp & /app/data) ==="
+          docker exec openhw-backend sh -c '
+            df -h /app/temp /app/data 2>/dev/null || true
+            du -xhd2 /app/temp 2>/dev/null | sort -hr | head -n 15 || true
+          ' 2>&1 || echo "openhw-backend not running"
+
+      - name: MongoDB & Backend Status
+        run: |
+          echo "=== openhw-mongodb logs (last 40 lines) ==="
+          docker logs openhw-mongodb --tail 40 2>&1 || true
+          echo ""
+          echo "=== openhw-backend logs (last 20 lines) ==="
+          docker logs openhw-backend --tail 20 2>&1 || true
+
+      - name: Safe Docker Cleanup (Optional)
+        if: inputs.run_safe_cleanup == true
+        run: |
+          echo "Running safe Docker prune (volumes are NOT touched)..."
+          docker container prune -f
+          docker image prune -af
+          docker builder prune -af
+          echo "=== Disk after cleanup ==="
+          df -h
