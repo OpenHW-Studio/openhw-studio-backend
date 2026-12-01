@@ -7,6 +7,12 @@
 # (swarm-only). The top-level `cpus` / `mem_limit` / `mem_reservation` keys
 # below are what actually enforce caps in your deploy (compose up -d).
 # Both are set so caps hold under `compose up` AND `stack deploy`.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
 services:
   # ── 4 CPU / 16 GB host budget (OS takes ~2 GB off the top) ──────────────
   #   OS reserve ......... ~2.0 GB (not a container — just leave it free)
@@ -23,6 +29,7 @@ services:
     image: mongo:6.0
     container_name: openhw-mongodb
     restart: always
+    logging: *default-logging
     command: ["--wiredTigerCacheSizeGB", "0.75"]
     ports:
       - "27017:27017"
@@ -49,6 +56,7 @@ services:
     image: ${DOCKER_USERNAME}/openhw-backend:${BACKEND_TAG:-develop}
     container_name: openhw-backend
     restart: always
+    logging: *default-logging
     depends_on:
       mongodb:
         condition: service_healthy
@@ -99,6 +107,7 @@ services:
     image: ${DOCKER_USERNAME}/openhw-compiler-worker:${BACKEND_TAG:-develop}
     container_name: openhw-compiler-worker
     restart: on-failure
+    logging: *default-logging
     environment:
       - PORT=5001
       - ROLE=compiler
@@ -131,6 +140,7 @@ services:
     image: ${DOCKER_USERNAME}/openhw-network-gateway:${BACKEND_TAG:-develop}
     container_name: openhw-network-gateway
     restart: always
+    logging: *default-logging
     environment:
       - PORT=5099
       - GATEWAY_MODE=public
@@ -151,6 +161,7 @@ services:
     image: ${DOCKER_USERNAME}/openhw-frontend:${FRONTEND_TAG:-develop}
     container_name: openhw-frontend
     restart: always
+    logging: *default-logging
     ports:
       - "80:80"
     depends_on:
@@ -171,6 +182,7 @@ services:
     image: ${DOCKER_USERNAME}/openhw-health-agent:${HEALTH_AGENT_TAG:-develop}
     container_name: openhw-health-agent
     restart: always
+    logging: *default-logging
     environment:
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
       - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID}

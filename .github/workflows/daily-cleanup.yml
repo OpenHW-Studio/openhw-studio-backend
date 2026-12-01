@@ -1,0 +1,57 @@
+name: Daily Server Cleanup
+
+on:
+  schedule:
+    # Runs daily at 20:30 UTC (02:00 AM IST)
+    - cron: '30 20 * * *'
+  workflow_dispatch:
+
+jobs:
+  cleanup:
+    name: Daily Disk Cleanup & Low-Space Guard
+    runs-on: self-hosted
+    steps:
+      - name: Routine Safe Cleanup
+        run: |
+          echo "=== Disk before daily cleanup ==="
+          df -h /
+
+          # Prune stopped containers, unused images >24h, and build cache >24h (NEVER touches volumes)
+          docker container prune -f
+          docker image prune -af --filter "until=24h"
+          docker builder prune -af --filter "until=24h"
+
+          # Remove leftover runner installer tarballs if any
+          rm -f /home/admin/*-runner/actions-runner-linux-x64-*.tar.gz 2>/dev/null || true
+
+          echo "=== Disk after routine cleanup ==="
+          df -h /
+
+      - name: Low-Space Emergency Guard (< 2048 MB free)
+        id: guard
+        run: |
+          AVAIL_MB=$(df -PB1M / | awk 'NR==2 {print $4}')
+          echo "Available space on /: ${AVAIL_MB} MB"
+
+          if [ "$AVAIL_MB" -lt 2048 ]; then
+            echo "WARNING: Free space below 2048 MB (${AVAIL_MB} MB). Clearing rebuildable caches..."
+            docker run --rm -v /opt/openhw/backend/persistent-data/data:/data mongo:6.0 \
+              sh -c 'rm -rf /data/libraries/cache/* /data/hotpool/* 2>/dev/null || true'
+            docker image prune -af
+            docker builder prune -af
+            AVAIL_MB=$(df -PB1M / | awk 'NR==2 {print $4}')
+            echo "Available space after emergency cleanup: ${AVAIL_MB} MB"
+          fi
+
+          echo "avail_mb=${AVAIL_MB}" >> "$GITHUB_OUTPUT"
+
+      - name: Alert on Telegram if Still Low (< 1024 MB free)
+        if: steps.guard.outputs.avail_mb != '' && fromJSON(steps.guard.outputs.avail_mb) < 1024
+        run: |
+          curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"chat_id\": \"${{ secrets.TELEGRAM_CHAT_ID }}\",
+              \"text\": \"⚠️ <b>Low Disk Space Alert</b>\n\nHost: ubuntu24-internship\nFree space on /: <b>${{ steps.guard.outputs.avail_mb }} MB</b> (after daily cleanup). Please inspect the server.\",
+              \"parse_mode\": \"HTML\"
+            }"

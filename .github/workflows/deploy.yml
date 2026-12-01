@@ -159,6 +159,23 @@ jobs:
           cd /opt/openhw/backend
           git fetch origin develop
           git reset --hard origin/develop
+
+      - name: Pre-Deploy Disk Guard & Prune
+        run: |
+          echo "=== Disk before pre-deploy prune ==="
+          df -h /
+          docker container prune -f
+          docker image prune -af --filter "until=5m"
+          docker builder prune -af
+          echo "=== Disk after pre-deploy prune ==="
+          df -h /
+
+          AVAIL_MB=$(df -PB1M / | awk 'NR==2 {print $4}')
+          echo "Available space on /: ${AVAIL_MB} MB"
+          if [ "$AVAIL_MB" -lt 2048 ]; then
+            echo "ERROR: Less than 2048 MB free on / (${AVAIL_MB} MB). Aborting deploy to protect MongoDB."
+            exit 1
+          fi
           
       - name: Deploy Health Agent
         if: needs.test_and_build.outputs.agent_changed == 'true'
@@ -221,6 +238,7 @@ jobs:
           echo "Cleaning up old dereferenced backend image..."
           df -h
           docker image prune -af --filter "until=5m"
+          docker builder prune -af
           df -h
 
       - name: Deploy Compiler Worker
@@ -245,6 +263,7 @@ jobs:
           fi
 
           docker image prune -af --filter "until=5m"
+          docker builder prune -af
 
       - name: Deploy Network Gateway
         run: |
@@ -267,6 +286,7 @@ jobs:
           fi
           
           docker image prune -af --filter "until=5m"
+          docker builder prune -af
 
   agent_deployed:
     name: Notify Health Agent Updated
