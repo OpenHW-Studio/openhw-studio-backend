@@ -3,6 +3,11 @@ name: Server Diagnostics & Safe Cleanup
 on:
   workflow_dispatch:
     inputs:
+      remove_old_backend:
+        description: 'Remove openhw-backend container & old 8.38 GB image (will stop backend until next deploy)'
+        type: boolean
+        required: false
+        default: false
       restart_backend:
         description: 'Restart openhw-backend so it reconnects to MongoDB'
         type: boolean
@@ -96,6 +101,15 @@ jobs:
           echo "=== Disk after cleanup ==="
           df -h
 
+      - name: Remove Old Backend Container & Image
+        if: inputs.remove_old_backend == true
+        run: |
+          echo "Removing openhw-backend container and old 8.38 GB image..."
+          docker rm -f openhw-backend 2>/dev/null || true
+          docker rmi danish9060/openhw-backend:6f486d51a634d63e8976d27e971527048fbfcaac 2>/dev/null || true
+          docker image prune -af
+          df -h
+
       - name: Restart Backend to Reconnect MongoDB
         if: inputs.restart_backend == true
         run: |
@@ -103,3 +117,25 @@ jobs:
           sleep 5
           docker ps -a --format "table {{.Names}}\t{{.Status}}"
           docker logs openhw-backend --tail 20 2>&1 || true
+
+      - name: Post-Cleanup Full Disk, Docker & Hidden Files Audit
+        run: |
+          if sudo -n true 2>/dev/null; then SUDO="sudo"; else SUDO=""; fi
+
+          echo "=== Final df -h ==="
+          df -h
+          echo ""
+          echo "=== Final docker system df -v ==="
+          docker system df -v || true
+          echo ""
+          echo "=== /home/admin (including hidden dirs) ==="
+          $SUDO du -xhd2 /home/admin 2>/dev/null | sort -hr | head -n 25 || true
+          echo ""
+          echo "=== /opt/openhw (including hidden dirs) ==="
+          $SUDO du -xhd3 /opt/openhw 2>/dev/null | sort -hr | head -n 25 || true
+          echo ""
+          echo "=== Top 25 largest directories on / ==="
+          $SUDO du -xh / 2>/dev/null | sort -hr | head -n 25 || true
+          echo ""
+          echo "=== Largest individual files (>50MB, including hidden files) ==="
+          $SUDO find / -xdev -type f -size +50M -exec ls -lh {} + 2>/dev/null | sort -k5 -hr | head -n 25 || true
