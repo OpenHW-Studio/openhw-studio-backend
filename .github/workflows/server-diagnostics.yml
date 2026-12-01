@@ -3,8 +3,18 @@ name: Server Diagnostics & Safe Cleanup
 on:
   workflow_dispatch:
     inputs:
-      run_safe_cleanup:
-        description: 'Run safe Docker cleanup (prunes stopped containers, unused images, build cache; NEVER touches volumes)'
+      restart_backend:
+        description: 'Restart openhw-backend so it reconnects to MongoDB'
+        type: boolean
+        required: false
+        default: false
+      remove_old_workers:
+        description: 'Remove openhw-esp32-worker and openhw-stm32-worker containers & images (~17-19 GB)'
+        type: boolean
+        required: false
+        default: false
+      clean_caches_and_runner:
+        description: 'Clean arduino-cache/sketches, old runner tarballs/externals, unused Docker images/volumes (NEVER touches backend_mongodb_data)'
         type: boolean
         required: false
         default: false
@@ -32,15 +42,12 @@ jobs:
           echo "=== Top-level / ==="
           $SUDO du -xhd1 / 2>/dev/null | sort -hr | head -n 20 || true
           echo ""
-          echo "=== /var/lib (33GB area) ==="
+          echo "=== /var/lib ==="
           $SUDO du -xhd1 /var/lib 2>/dev/null | sort -hr | head -n 25 || true
           echo ""
           echo "=== /var/log & journald ==="
           $SUDO journalctl --disk-usage 2>/dev/null || true
           $SUDO du -xhd1 /var/log 2>/dev/null | sort -hr | head -n 20 || true
-          echo ""
-          echo "=== /var/cache ==="
-          $SUDO du -xhd1 /var/cache 2>/dev/null | sort -hr | head -n 15 || true
           echo ""
           echo "=== /opt/openhw ==="
           $SUDO du -xhd3 /opt/openhw 2>/dev/null | sort -hr | head -n 25 || true
@@ -48,68 +55,51 @@ jobs:
           echo "=== /home & Runner Workspace ==="
           $SUDO du -xhd2 /home 2>/dev/null | sort -hr | head -n 20 || true
 
-      - name: Largest Directories & Files (>50MB) on /
+      - name: Docker Disk Usage & Containers
         run: |
-          if sudo -n true 2>/dev/null; then SUDO="sudo"; else SUDO=""; fi
-
-          echo "=== Top 25 largest directories on / ==="
-          $SUDO du -xh / 2>/dev/null | sort -hr | head -n 25 || true
-          echo ""
-          echo "=== Largest individual files (>50MB) on / ==="
-          $SUDO find / -xdev -type f -size +50M -exec ls -lh {} + 2>/dev/null | sort -k5 -hr | head -n 25 || true
-
-      - name: Docker Disk Usage, Volumes & Container Logs
-        run: |
-          if sudo -n true 2>/dev/null; then SUDO="sudo"; else SUDO=""; fi
-
           echo "=== docker system df -v ==="
           docker system df -v || true
-          echo ""
-          echo "=== Docker Volumes Breakdown ==="
-          $SUDO du -xhd1 /var/lib/docker/volumes 2>/dev/null | sort -hr || true
-          echo ""
-          echo "=== Largest Docker Container JSON Logs ==="
-          $SUDO ls -lhS /var/lib/docker/containers/*/*-json.log 2>/dev/null | head -n 15 || true
           echo ""
           echo "=== Containers ==="
           docker ps -a --format "table {{.Names}}\t{{.Status}}\t{{.Size}}" || true
 
-      - name: Compiled Firmware & Library Cache Usage
+      - name: Remove Old ESP32 & STM32 Workers
+        if: inputs.remove_old_workers == true
         run: |
-          if sudo -n true 2>/dev/null; then SUDO="sudo"; else SUDO=""; fi
+          echo "Stopping and removing openhw-esp32-worker and openhw-stm32-worker..."
+          docker rm -f openhw-esp32-worker openhw-stm32-worker 2>/dev/null || true
+          docker rmi \
+            danish9060/openhw-esp32-worker:91f30cd4a4c153ff62094db3f0e079f414dd841f \
+            danish9060/openhw-stm32-worker:91f30cd4a4c153ff62094db3f0e079f414dd841f 2>/dev/null || true
+          docker image prune -af
+          df -h
 
-          echo "=== Host persistent-data (/opt/openhw/backend/persistent-data) ==="
-          $SUDO du -xhd3 /opt/openhw/backend/persistent-data 2>/dev/null | sort -hr | head -n 30 || echo "Not found"
-          echo ""
-          echo "=== Inside openhw-compiler-worker (/app/temp firmware cache & /app/data library cache) ==="
-          docker exec openhw-compiler-worker sh -c '
-            df -h /app/temp /app/data 2>/dev/null || true
-            echo "--- /app/data ---"
-            du -xhd3 /app/data 2>/dev/null | sort -hr | head -n 20 || true
-            echo "--- /app/temp ---"
-            du -xhd2 /app/temp 2>/dev/null | sort -hr | head -n 20 || true
-          ' 2>&1 || echo "openhw-compiler-worker not running"
-          echo ""
-          echo "=== Inside openhw-backend (/app/temp & /app/data) ==="
-          docker exec openhw-backend sh -c '
-            df -h /app/temp /app/data 2>/dev/null || true
-            du -xhd2 /app/temp 2>/dev/null | sort -hr | head -n 15 || true
-          ' 2>&1 || echo "openhw-backend not running"
-
-      - name: MongoDB & Backend Status
+      - name: Clean Caches, Old Runner Files & Unlinked Volumes
+        if: inputs.clean_caches_and_runner == true
         run: |
-          echo "=== openhw-mongodb logs (last 40 lines) ==="
-          docker logs openhw-mongodb --tail 40 2>&1 || true
-          echo ""
-          echo "=== openhw-backend logs (last 20 lines) ==="
-          docker logs openhw-backend --tail 20 2>&1 || true
+          echo "=== Clearing Arduino sketch caches (~3.8 GB) ==="
+          rm -rf /opt/openhw/backend/persistent-data/data/arduino-cache/sketches/* 2>/dev/null || true
+          rm -rf /opt/openhw/backend/persistent-data/data/arduino-cache-hw/sketches/* 2>/dev/null || true
 
-      - name: Safe Docker Cleanup (Optional)
-        if: inputs.run_safe_cleanup == true
-        run: |
-          echo "Running safe Docker prune (volumes are NOT touched)..."
+          echo "=== Clearing old GitHub runner tarballs & old externals (keeping active 2.338.2) ==="
+          rm -f /home/admin/frontend-runner/actions-runner-linux-x64-*.tar.gz 2>/dev/null || true
+          rm -f /home/admin/actions-runner/actions-runner-linux-x64-*.tar.gz 2>/dev/null || true
+          rm -rf /home/admin/frontend-runner/externals.2.338.0 2>/dev/null || true
+          rm -rf /home/admin/actions-runner/externals.2.337.0 2>/dev/null || true
+
+          echo "=== Pruning unused Docker containers, images, build cache & 4 unlinked volumes ==="
           docker container prune -f
           docker image prune -af
           docker builder prune -af
+          docker volume rm openhw_backend-data openhw_backend-temp backend_backend-data backend_backend-temp 2>/dev/null || true
+
           echo "=== Disk after cleanup ==="
           df -h
+
+      - name: Restart Backend to Reconnect MongoDB
+        if: inputs.restart_backend == true
+        run: |
+          docker restart openhw-backend
+          sleep 5
+          docker ps -a --format "table {{.Names}}\t{{.Status}}"
+          docker logs openhw-backend --tail 20 2>&1 || true
