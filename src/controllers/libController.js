@@ -2,6 +2,9 @@ import { execFile } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
+import os from 'os';
+import crypto from 'crypto';
+import AdmZip from 'adm-zip';
 import { logAdminAction } from './adminController.js';
 import { searchLibrariesLocal, getLibraryMetadata } from '../services/libraryIndexService.js';
 import { fetchAndExtractLibrary, syncPermanentLibraries, syncLibrariesIndexFile } from '../services/dynamicLibraryManager.js';
@@ -296,4 +299,67 @@ export const getLibrariesInfo = (req, res) => {
         }
     }
     return res.json({ libraries });
+};
+
+function findLibraryDir(targetName) {
+    const clean = String(targetName || '').trim();
+    if (!clean || /[\/\\]|\.\./.test(clean)) return null;
+    const underscored = clean.replace(/\s+/g, '_');
+    const lower = clean.toLowerCase();
+    const roots = [PERM_DIR, CACHE_DIR, path.join(os.homedir(), 'Arduino', 'libraries')];
+
+    for (const root of roots) {
+        if (!root || !fs.existsSync(root)) continue;
+        for (const candidate of [clean, underscored]) {
+            const p = path.join(root, candidate);
+            if (fs.existsSync(p) && fs.statSync(p).isDirectory()) return p;
+        }
+        for (const entry of fs.readdirSync(root)) {
+            const full = path.join(root, entry);
+            try {
+                if (!fs.statSync(full).isDirectory()) continue;
+            } catch { continue; }
+            if (entry.toLowerCase() === lower || entry.toLowerCase() === underscored.toLowerCase()) {
+                return full;
+            }
+            const propsPath = path.join(full, 'library.properties');
+            if (fs.existsSync(propsPath)) {
+                const props = fs.readFileSync(propsPath, 'utf8');
+                const m = /^name\s*=\s*(.+)$/m.exec(props);
+                if (m && m[1].trim().toLowerCase() === lower) return full;
+            }
+        }
+    }
+    return null;
+}
+
+export const getLibraryZip = async (req, res) => {
+    const name = String(req.query.name || '').trim();
+    if (!name || /[\/\\]|\.\./.test(name)) {
+        return res.status(400).json({ error: 'Valid query parameter "name" is required.' });
+    }
+    try {
+        let libDir = findLibraryDir(name);
+        if (!libDir) {
+            try {
+                await fetchAndExtractLibrary(name);
+                libDir = findLibraryDir(name);
+            } catch { /* fall through to 404 */ }
+        }
+        if (!libDir) {
+            return res.status(404).json({ error: `Library "${name}" not found on backend.` });
+        }
+        const zip = new AdmZip();
+        zip.addLocalFolder(libDir, path.basename(libDir), (filename) => !/(^|\/)\./.test(filename));
+        const buf = zip.toBuffer();
+        const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+        res.setHeader('Content-Type', 'application/zip');
+        res.setHeader('Content-Length', String(buf.length));
+        res.setHeader('X-Library-SHA256', sha256);
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        return res.send(buf);
+    } catch (error) {
+        console.error('[LibraryZip] Error packing library:', error);
+        return res.status(500).json({ error: 'Failed to pack library ZIP: ' + error.message });
+    }
 };
