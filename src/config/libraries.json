@@ -24,8 +24,13 @@
         "OneWire"
     ],
     "cached": [
+        "Adafruit GFX Library@2.0.0",
+        "Adafruit SSD1306@2.5.18",
+        "ArduinoBLE@2.1.1",
         "FastLED",
         "Keypad",
-        "Servo@1.1.8"
+        "MFRC522",
+        "Servo@1.1.8",
+        "TimerThree"
     ]
 }
