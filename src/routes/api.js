@@ -1,6 +1,6 @@
 import express from 'express';
 const router = express.Router();
-import { searchLibrary, installLibrary, listLibraries, uninstallLibrary, getLibrariesInfo, getLibrariesConfig, updateLibrariesConfig, getCachedLibraries, clearCache } from '../controllers/libController.js';
+import { searchLibrary, installLibrary, listLibraries, uninstallLibrary, getLibrariesInfo, getLibrariesConfig, updateLibrariesConfig, getCachedLibraries, clearCache, getLibraryZip } from '../controllers/libController.js';
 import { protectRoute } from '../middleware/authMiddleware.js';
 import userRoutes from './user.js';
 import compileRoutes from './compile.js';
@@ -37,6 +37,7 @@ router.delete('/admin/lib-cache', protectRoute, requireAdmin, clearCache);
 
 router.get('/lib-search', searchLibrary);
 router.get('/lib-info', getLibrariesInfo);
+router.get('/lib-zip', getLibraryZip);
 router.post('/lib-install', protectRoute, requireAdmin, installLibrary);
 router.post('/lib-uninstall', protectRoute, requireAdmin, uninstallLibrary);
 router.get('/lib-list', listLibraries);
