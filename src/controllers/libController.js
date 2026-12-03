@@ -363,3 +363,99 @@ export const getLibraryZip = async (req, res) => {
         return res.status(500).json({ error: 'Failed to pack library ZIP: ' + error.message });
     }
 };
+
+let _libIndexCache = null;
+let _libIndexBuiltAt = 0;
+const LIB_INDEX_TTL_MS = 5 * 60 * 1000;
+
+function parseLibProperties(propsPath, fallbackName) {
+    let name = fallbackName;
+    let version = '';
+    let depends = [];
+    let includes = [];
+    if (!fs.existsSync(propsPath)) return { name, version, depends, includes };
+    try {
+        const raw = fs.readFileSync(propsPath, 'utf8');
+        const nameMatch = /^name\s*=\s*(.+)$/m.exec(raw);
+        if (nameMatch) name = nameMatch[1].trim();
+        const verMatch = /^version\s*=\s*(.+)$/m.exec(raw);
+        if (verMatch) version = verMatch[1].trim();
+        const depMatch = /^depends\s*=\s*(.+)$/m.exec(raw);
+        if (depMatch) {
+            depends = depMatch[1]
+                .split(',')
+                .map((d) => d.replace(/\([^)]*\)/g, '').trim())
+                .filter(Boolean);
+        }
+        const incMatch = /^includes\s*=\s*(.+)$/m.exec(raw);
+        if (incMatch) {
+            includes = incMatch[1]
+                .split(',')
+                .map((h) => h.trim())
+                .filter((h) => /\.h$/i.test(h));
+        }
+    } catch { /* ignore unreadable properties */ }
+    return { name, version, depends, includes };
+}
+
+function collectLibraryHeaders(libDir) {
+    const headers = new Set();
+    for (const dir of [libDir, path.join(libDir, 'src')]) {
+        if (!fs.existsSync(dir)) continue;
+        try {
+            for (const entry of fs.readdirSync(dir)) {
+                if (/\.(h|hpp)$/i.test(entry)) headers.add(entry);
+            }
+        } catch { /* ignore */ }
+    }
+    return [...headers];
+}
+
+function buildLibraryIndex() {
+    const roots = [PERM_DIR, CACHE_DIR, path.join(os.homedir(), 'Arduino', 'libraries')];
+    const headers = {};
+    const headerScores = {};
+    const libraries = {};
+
+    for (const root of roots) {
+        if (!root || !fs.existsSync(root)) continue;
+        let entries = [];
+        try { entries = fs.readdirSync(root); } catch { continue; }
+        for (const entry of entries) {
+            if (entry.startsWith('.')) continue;
+            const full = path.join(root, entry);
+            try { if (!fs.statSync(full).isDirectory()) continue; } catch { continue; }
+            const meta = parseLibProperties(path.join(full, 'library.properties'), entry);
+            const key = meta.name.toLowerCase();
+            if (!libraries[key]) {
+                libraries[key] = { name: meta.name, version: meta.version, depends: meta.depends };
+            }
+            const foundHeaders = meta.includes.length ? meta.includes : collectLibraryHeaders(full);
+            const normLib = meta.name.replace(/[\s_-]+/g, '').toLowerCase();
+            for (const hdr of foundHeaders) {
+                const normHdr = hdr.replace(/\.(h|hpp)$/i, '').replace(/[\s_-]+/g, '').toLowerCase();
+                const score = normLib === normHdr ? 2 : 1;
+                if (!headers[hdr] || score > (headerScores[hdr] || 0)) {
+                    headers[hdr] = meta.name;
+                    headerScores[hdr] = score;
+                }
+            }
+        }
+    }
+    return { headers, libraries };
+}
+
+export const getLibraryIndex = (req, res) => {
+    try {
+        const now = Date.now();
+        if (!_libIndexCache || now - _libIndexBuiltAt > LIB_INDEX_TTL_MS) {
+            _libIndexCache = buildLibraryIndex();
+            _libIndexBuiltAt = now;
+        }
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        return res.json(_libIndexCache);
+    } catch (error) {
+        console.error('[LibraryIndex] Failed to build library index:', error);
+        return res.status(500).json({ error: 'Failed to build library index: ' + error.message });
+    }
+};
