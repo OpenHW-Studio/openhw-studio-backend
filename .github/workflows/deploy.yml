@@ -288,6 +288,57 @@ jobs:
           docker image prune -af --filter "until=5m"
           docker builder prune -af
 
+      - name: Watch Deployed Containers & Logs (3 min)
+        run: |
+          cd /opt/openhw/backend
+          WATCH_SERVICES="backend network-gateway"
+          if [ "${{ needs.test_and_build.outputs.compiler_changed }}" = "true" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            WATCH_SERVICES="$WATCH_SERVICES compiler-worker"
+          fi
+          if [ "${{ needs.test_and_build.outputs.agent_changed }}" = "true" ]; then
+            WATCH_SERVICES="$WATCH_SERVICES health-agent"
+          fi
+
+          declare -A CIDS
+          declare -A START_RESTARTS
+          for svc in $WATCH_SERVICES; do
+            CID=$(docker compose -f docker-compose.prod.yml ps -q "$svc")
+            if [ -z "$CID" ]; then
+              echo "::error::$svc container not found!"
+              docker compose -f docker-compose.prod.yml logs --tail=200 "$svc" || true
+              exit 1
+            fi
+            CIDS["$svc"]="$CID"
+            START_RESTARTS["$svc"]=$(docker inspect -f '{{.RestartCount}}' "$CID" 2>/dev/null || echo 0)
+          done
+
+          echo "Watching [$WATCH_SERVICES] for 3 minutes..."
+          for i in $(seq 1 18); do
+            sleep 10
+            for svc in $WATCH_SERVICES; do
+              CID="${CIDS[$svc]}"
+              STATUS=$(docker inspect -f '{{.State.Status}}' "$CID" 2>/dev/null || echo missing)
+              RESTARTS=$(docker inspect -f '{{.RestartCount}}' "$CID" 2>/dev/null || echo 0)
+              OOM=$(docker inspect -f '{{.State.OOMKilled}}' "$CID" 2>/dev/null || echo false)
+              echo "[check $i/18] $svc: status=$STATUS restarts=$RESTARTS oom=$OOM"
+
+              if [ "$STATUS" != "running" ] || [ "$RESTARTS" -gt "${START_RESTARTS[$svc]}" ] || [ "$OOM" = "true" ]; then
+                echo "::error::$svc crashed or restarted during 3-minute watch!"
+                docker compose -f docker-compose.prod.yml ps || true
+                docker inspect -f 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}}' "$CID" || true
+                docker compose -f docker-compose.prod.yml logs --tail=200 "$svc" || true
+                exit 1
+              fi
+            done
+          done
+
+          echo "=== Stack Status ==="
+          docker compose -f docker-compose.prod.yml ps
+          for svc in $WATCH_SERVICES; do
+            echo "=== $svc Recent Logs ==="
+            docker compose -f docker-compose.prod.yml logs --tail=50 "$svc" || true
+          done
+
   agent_deployed:
     name: Notify Health Agent Updated
     needs: [test_and_build, deploy]
