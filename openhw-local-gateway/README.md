@@ -1,84 +1,90 @@
-# OpenHW Network Gateway 🌐
+# openhw-unified-gateway
 
-This is the standalone **SLIRP/NAT Proxy & Multiplayer Bridge** for OpenHW Studio, written in **Go** using Google's `gVisor` virtual network stack! It bridges the gap between the browser-based ESP32 simulation sandbox and your native operating system's networking stack.
+ONE gateway binary for all three OpenHW emulator boards — ESP32, STM32F4,
+Pico/RP2350 — with every feature of the three legacy trees merged:
 
-## 🚀 How it Works
-When a user toggles the **"Private IoT Gateway"** in the OpenHW Studio UI, the simulated ESP32 stops routing its raw 802.11 Wi-Fi frames to the public cloud. Instead, it forwards them over a WebSocket (`ws://localhost:5099`) directly to this script running on your local machine.
+| Feature | ESP32 tree | STM32 tree | Pico tree | Unified |
+|---|---|---|---|---|
+| L2 hub rooms + gVisor VN + DHCP + TCP forward | yes | yes | yes | yes |
+| UDP forward (CoAP-style `:5683`) | yes | — | — | yes |
+| ARP fast-reply for `.4.1` | yes | — | — | yes |
+| Virtual Soft-AP stations (vsta) | yes | — | — | yes |
+| Handcrafted IPv6 (`fd00::1` SLAAC/echo) | yes | — | — | yes (ESP32 realm) |
+| ESP-NOW hub broadcast | yes | — | — | yes |
+| NDP/ICMPv6 (`fe80::1`, `fd00:4::1` + RDNSS) | — | — | yes | yes (Pico realm) |
+| NAT64/DNS64 (`64:ff9b::/96`) | — | — | yes | yes |
+| TLS additive listener | — | yes | — | yes |
+| VN `createConfig()` profile + NAT map | — | yes | — | yes |
+| `globalVNMutex` discipline | — | yes | — | yes |
+| `RESET` text control | — | yes | — | yes |
+| BLE `/api/ble-gateway` (`:9544`) | yes | yes | yes | yes |
+| Thread `/api/thread-gateway` | yes | yes | yes | yes |
+| TAP bridge mode | yes | yes | yes | yes |
 
-This Go application feeds those raw Ethernet frames directly into `gvisor-tap-vsock`. gVisor acts exactly like a real hardware router — it terminates the virtual TCP/IP connection and establishes real operating system network sockets to fulfill the requests!
+## Running it
 
----
+One binary serves all three boards at once — start it a single time:
 
-## 🛠️ Features (Fully Completed)
-
-Because this uses a battle-tested network stack, **everything works out of the box**:
-- ✅ **Full TCP Sequence Machine:** HTTP GET/POST, WebSockets, MQTT.
-- ✅ **HTTPS (SSL/TLS):** Transparently supported.
-- ✅ **DNS Resolution:** UDP Port 53 queries are automatically handled.
-- ✅ **DHCP:** Built-in DHCP server assigns IP addresses to the ESP32.
-- ✅ **Zero Config:** Users don't need to install libpcap, npcap, or set up TAP devices manually.
-- ✅ **🎮 Multiplayer Rooms:** You can bridge multiple ESP32s together over the internet! By entering a Room Code in the F1 Menu, the Gateway dynamically places multiple WebSockets into the exact same Virtual Router so your boards can talk to each other!
-- ✅ **🌍 Inbound Web Servers (Port Forwarding):** By default in private mode, the Gateway automatically forwards `localhost:8080` to the simulated ESP32's IP address on port `80`. This allows you to host web servers on the ESP32 and access them securely from your browser!
-
----
-
-## 🔒 Security & GATEWAY_MODE
-
-To protect the production infrastructure from arbitrary port-forwarding exposure, the gateway supports a `GATEWAY_MODE` environment variable.
-- **Private Mode (Default):** When you run the gateway locally (or `GATEWAY_MODE` is empty/not set to "public"), it automatically enables inbound port forwarding (`localhost:8080` -> `ESP32:80`).
-- **Public Mode:** When deployed to the cloud (by setting `GATEWAY_MODE=public` in `docker-compose.prod.yml`), port forwarding is strictly **disabled** to prevent collisions and protect the server. Outbound connections (like to Blynk or Firebase) still work perfectly!
-
----
-
-## 💻 How to Use (Local Developers)
-
-We designed this so that local developers do **not** necessarily need Go installed!
-
-### For Windows Users
-Simply double-click the `start-gateway.cmd` file! 
-1. If you have Go installed, it will compile it natively.
-2. If you don't have Go but you have Docker installed, it will compile it inside a temporary Docker container!
-
-### For Mac / Linux Users
-Run the shell script:
 ```bash
-./start-gateway.sh
+cd openhw-local-gateway
+go build -o openhw-gw .     # or ./start-gateway.sh
+./openhw-gw                 # CLI mode (listens on 127.0.0.1:5030; GATEWAY_PORT=5099 overrides)
+./openhw-gw --gui           # Same single binary, opens Dashboard GUI at http://127.0.0.1:<port>/
 ```
 
-Keep the terminal window open while using the OpenHW Studio simulator to view live connection logs!
+### CLI & GUI Flags (Single Binary)
+Both CLI and GUI live inside the same `openhw-gw` binary:
 
----
+- `--gui` (or `GATEWAY_GUI=1`): opens the built-in web dashboard (`http://127.0.0.1:<port>/` or `/gui`) in your default browser to view status, toggle Wi-Fi `gVisor NAT` / `TAP Bridge`, start/stop managed Bumble, and tail BLE logs.
+- `--ble-autospawn` (default `true`; set `BLE_AUTOSPAWN=0` or `--ble-autospawn=false` to disable): automatically spawns `virtual_ble_cli.py` on `:9544` when a board connects to `/api/ble-gateway` and no external Bumble controller is listening.
+- `--bumble-transport` (or `BLE_BUMBLE_TRANSPORT`, default `tcp-server:127.0.0.1:9544`; e.g. `hci-socket:0` for a real Linux USB Bluetooth dongle).
+- `GET /api/status` returns live gateway & Bumble JSON status (disabled/restricted in `GATEWAY_MODE=public`).
 
-## 📦 Building Single Executables for All Systems
+Point every board at the same URL (default port **5030**):
 
-Go makes it incredibly easy to compile single, standalone executables for any operating system. These executables bundle the entire gateway into one `.exe` or binary file with zero dependencies! This is perfect for distributing the Private Gateway to students who don't have Go or Docker installed.
+- ESP32 emulator: `ws://127.0.0.1:5030/api/network-gateway`
+- STM32F4 (`cli.mjs`): `--gw-url ws://127.0.0.1:5030/api/network-gateway`
+- Pico (`cli.js` / web): `--gateway ws://127.0.0.1:5030/api/network-gateway`
 
-If you have Go installed, you can cross-compile the gateway for different operating systems from your terminal:
+(`GATEWAY_PORT` overrides the port; `GATEWAY_MODE=public` keeps the legacy
+meaning — per-room VN, public bind, no port forwards. TLS via `TLS_PORT` /
+`TLS_CERT` / `TLS_KEY` or `--tls-port/--tls-cert/--tls-key`.)
 
-**1. Build for Windows (Executable):**
+## How the merge works
+
+- Shared core (`room.go`, `hub.go`, `dhcp.go`, `bridge.go`,
+  `ble_thread.go`): rooms, gVisor VN, L2 hub loop, DHCP + TCP/UDP
+  forwards, TAP bridge, BLE/Thread gateways — byte-identical logic to the
+  legacy trees.
+- ESP32 extras (`vsta.go`, `ipv6.go`, hub hooks): virtual Soft-AP
+  stations, handcrafted IPv6, ARP fast-reply, UDP-forward, ESP-NOW.
+- Pico extras (`icmpv6.go`, `nat64.go` + tests): NDP/echo, NAT64/DNS64.
+  IPv6 realms are disjoint by design: ESP32 serves `fd00::1` (+ EUI-64
+  link-local), Pico serves `fe80::1` / `fd00:4::1` / WKP — `snoopIPv6`
+  claims only ESP32-realm destinations, the rest falls to the Pico path.
+- STM32 extras (`flags.go`, `main.go`, hub RESET): TLS listener,
+  `createConfig()` VN profile, `globalVNMutex`, `RESET` control.
+
+## Testing
+
 ```bash
-GOOS=windows GOARCH=amd64 go build -o openhw-gateway-windows.exe main.go
-```
-*Users just double-click this `.exe` and the gateway starts instantly on port 5099.*
-
-**2. Build for macOS (Intel):**
-```bash
-GOOS=darwin GOARCH=amd64 go build -o openhw-gateway-macos-intel main.go
+go vet ./...     # clean
+go test ./...    # Pico NAT64/ICMPv6 suite (13 tests) + build check
 ```
 
-**3. Build for macOS (Apple Silicon M1/M2/M3):**
-```bash
-GOOS=darwin GOARCH=arm64 go build -o openhw-gateway-macos-arm main.go
-```
+Board-level verification (needs each emulator repo + its firmware):
+DHCP + `BOARD_IP` on all three boards in one shared room, ESP32 WiFi scan,
+STM32 ethernet ping, Pico WiFi + `ping6`, CoAP via UDP forward, Soft-AP
+station count, ESP-NOW A↔B.
 
-**4. Build for Linux:**
-```bash
-GOOS=linux GOARCH=amd64 go build -o openhw-gateway-linux main.go
-```
+## Legacy trees (deprecated)
 
-*Mac and Linux users simply open their terminal, run `chmod +x <binary_name>`, and then execute it like `./openhw-gateway-linux`.*
+The three per-board trees are frozen — do not extend them:
 
----
+- `openhw-studio-gateway/` (this repo, ESP32 history, `:5085`)
+- `stm32 F4/openhw-local-gateway/` (`:5070`)
+- `rp2350/Pico-emu/openhw-studio-gateway/` (`:5090`)
 
-## 🐳 Docker Deployment (Cloud Public Gateway)
-If you are deploying this for the public `api.openhw-studio.com` gateway, our `Dockerfile` uses a **multi-stage build**. It compiles the Go binary using `golang:alpine` and then ships it inside a tiny 15MB `alpine` base image. No Node.js or Go runtime is required in production!
+All new gateway work lands here. The legacy binaries keep working (their
+ports are unchanged), but every board also works against this unified
+binary on `:5030`, and CI/docs point here.

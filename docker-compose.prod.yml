@@ -144,6 +144,8 @@ services:
     environment:
       - PORT=5099
       - GATEWAY_MODE=public
+      - FRONTEND_URL=${FRONTEND_URL}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS}
     ports:
       - "5099:5099"
     cpus: '0.25'
