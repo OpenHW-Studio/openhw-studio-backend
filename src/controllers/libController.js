@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import AdmZip from 'adm-zip';
 import { logAdminAction } from './adminController.js';
 import { searchLibrariesLocal, getLibraryMetadata } from '../services/libraryIndexService.js';
+import { isMainRole } from '../compiler/index.js';
 import { fetchAndExtractLibrary, syncPermanentLibraries, syncLibrariesIndexFile } from '../services/dynamicLibraryManager.js';
 import { getCacheDir, getPermanentDir } from '../compiler/paths.js';
 
@@ -44,6 +45,11 @@ export const searchLibrary = (req, res) => {
     const cached = searchCache.get(query);
     if (cached && (Date.now() - cached.timestamp < CACHE_EXPIRY)) {
         return res.json({ libraries: cached.data, cached: true });
+    }
+
+    // ROLE=main runs in Dockerfile.main without arduino-cli; do not spawn CLI on empty local matches.
+    if (isMainRole()) {
+        return res.json({ libraries: [] });
     }
 
     // Run: arduino-cli lib search "query" --format json
