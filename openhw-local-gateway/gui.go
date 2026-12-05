@@ -746,6 +746,24 @@ const guiDashboardHTML = `<!doctype html>
       <h3>Connected BLE Devices</h3>
       <div id="bleDevicesBox" class="empty">No connected BLE devices.</div>
 
+      <div style="margin-top:16px;padding-top:12px;border-top:1px solid #334155">
+        <div class="row">
+          <h3 style="margin:0">OS Built-in BLE Bridge (Keeps OS Bluetooth Active)</h3>
+          <span id="osBleMeta" class="muted">Probing bleak/bless...</span>
+        </div>
+        <div class="controls" style="margin-top:8px">
+          <button class="primary" onclick="scanOSBLE()">Scan Real BLE Devices</button>
+          <button onclick="syncOSBLEVirtual()">Sync to Virtual BLE</button>
+          <input id="osAdvName" placeholder="Advertise Name" value="OpenHW-BLE" style="max-width:150px" />
+          <input id="osAdvSvc" placeholder="Service UUID" value="181A" style="max-width:110px" />
+          <input id="osAdvChar" placeholder="Char UUID" value="2A6E" style="max-width:110px" />
+          <input id="osAdvHex" placeholder="Value Hex" value="32352E3443" style="max-width:120px" />
+          <button onclick="startOSAdv()">Start OS Advertise</button>
+          <button class="danger" onclick="stopOSAdv()">Stop Advertise</button>
+        </div>
+        <div id="osBleDevsBox" class="empty" style="margin-top:8px">Click "Scan Real BLE Devices" to discover nearby hardware via built-in Bluetooth.</div>
+      </div>
+
       <div class="row" style="margin-top:14px">
         <h3 style="margin:0">BLE / Bumble Live Terminal</h3>
         <div class="controls">
@@ -988,6 +1006,50 @@ function importBLEConfig(ev) {
 }
 async function stopBumble() { await fetch('/api/ble/stop', { method: 'POST' }); refresh(); }
 async function probeBumble() { await fetch('/api/ble/probe', { method: 'POST' }); refresh(); }
+async function refreshOSBLE() {
+  try {
+    const r = await fetch('/api/os-ble/status');
+    if (!r.ok) return;
+    const s = await r.json();
+    const meta = document.getElementById('osBleMeta');
+    if (meta) {
+      meta.textContent = 'bleak=' + (s.bleak ? 'ok' : 'missing') + ' | bless=' + (s.bless ? 'ok' : 'missing') + (s.advertising ? ' | ADVERTISING: ' + s.advName : '') + (s.lastError ? ' | Err: ' + s.lastError : '');
+    }
+    const box = document.getElementById('osBleDevsBox');
+    if (box && Array.isArray(s.devices) && s.devices.length) {
+      box.className = '';
+      box.innerHTML = '<table><tr><th>Name</th><th>Address / UUID</th><th>RSSI</th><th>Services</th></tr>' +
+        s.devices.map((d) => '<tr><td><strong>' + esc(d.name) + '</strong></td><td><code>' + esc(d.address) + '</code></td><td>' + d.rssi + ' dBm</td><td><code>' + esc((d.serviceUuids || []).join(', ') || '-') + '</code></td></tr>').join('') +
+        '</table>';
+    }
+  } catch (e) {}
+}
+async function scanOSBLE() {
+  const box = document.getElementById('osBleDevsBox');
+  if (box) box.textContent = 'Scanning nearby real BLE devices (4s)...';
+  await fetch('/api/os-ble/scan', { method: 'POST' });
+  refreshOSBLE();
+}
+async function syncOSBLEVirtual() {
+  await fetch('/api/os-ble/sync-virtual', { method: 'POST' });
+  refresh();
+}
+async function startOSAdv() {
+  await fetch('/api/os-ble/advertise/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: document.getElementById('osAdvName').value,
+      service: document.getElementById('osAdvSvc').value,
+      char: document.getElementById('osAdvChar').value,
+      hex: document.getElementById('osAdvHex').value,
+    }),
+  });
+  refreshOSBLE();
+}
+async function stopOSAdv() { await fetch('/api/os-ble/advertise/stop', { method: 'POST' }); refreshOSBLE(); }
+setInterval(refreshOSBLE, 3000);
+refreshOSBLE();
 async function toggleBridge() { await fetch('/api/bridge/toggle', { method: 'POST' }); refresh(); }
 async function kickWifi(sessionId) { await fetch('/api/wifi/kick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId }) }); refresh(); }
 async function kickBLE(sessionId) { await fetch('/api/ble/kick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId }) }); refresh(); }

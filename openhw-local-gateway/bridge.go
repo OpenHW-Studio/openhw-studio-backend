@@ -34,6 +34,10 @@ func startCommandLoop() {
 	fmt.Println("\n--- Gateway Commands ---")
 	fmt.Println("  bridge enable   - Enable bridge mode (all new clients use TAP bridge)")
 	fmt.Println("  bridge disable  - Disable bridge mode, new clients use gVisor instead")
+	fmt.Println("  os-ble status   - Show OS Built-in BLE Bridge status (bleak/bless)")
+	fmt.Println("  os-ble scan     - Scan real nearby BLE devices using built-in chip")
+	fmt.Println("  os-ble adv [name] [svc] [char] [hex] - Advertise as real BLE device")
+	fmt.Println("  os-ble stop     - Stop OS BLE advertising")
 	fmt.Println("  status          - Show gateway status")
 	fmt.Println("  help            - Show this help")
 	fmt.Println("------------------------")
@@ -60,10 +64,12 @@ func startCommandLoop() {
 			default:
 				fmt.Println("Usage: bridge enable|disable")
 			}
+		case "os-ble":
+			handleOSBLECLI(parts[1:])
 		case "status":
 			printStatus()
 		case "help":
-			fmt.Println("Commands: bridge enable|disable, status, help")
+			fmt.Println("Commands: bridge enable|disable, os-ble status|scan|adv|stop, status, help")
 		default:
 			fmt.Printf("Unknown command: %s\n", parts[0])
 		}

@@ -88,3 +88,27 @@ The three per-board trees are frozen — do not extend them:
 All new gateway work lands here. The legacy binaries keep working (their
 ports are unchanged), but every board also works against this unified
 binary on `:5030`, and CI/docs point here.
+
+## OS Built-in BLE Bridge (`os_ble_bridge.py`)
+
+Allows scanning real nearby BLE devices and advertising as a real BLE GATT peripheral using the laptop/PC's **built-in Bluetooth chip** without taking down OS Bluetooth:
+
+```bash
+pip install bleak bless
+```
+
+- **GUI:** Gateway Dashboard (`http://127.0.0.1:5030/`) → **BLE** tab → **OS Built-in BLE Bridge** (`Scan Real BLE Devices`, `Start OS Advertise`, `Stop Advertise`).
+- **Gateway CLI:**
+  - `os-ble status`
+  - `os-ble scan`
+  - `os-ble adv [name] [svc] [char] [hex]`
+  - `os-ble stop`
+- **Standalone CLI:** `python3 os_ble_bridge.py scan --timeout 4` / `python3 os_ble_bridge.py advertise --name OpenHW-BLE --service 181A --char 2A6E --hex 32352E3443`
+
+| OS | Scan / Connect (`bleak`) | Advertise (`bless`) | Raw HCI (`hci-socket:0` Bumble) |
+|---|---|---|---|
+| **Linux** (BlueZ D-Bus) | Yes (built-in chip) | Yes (auto-enables `discoverable` + `pairable`) | Yes (requires `bluetoothd` release or USB dongle) |
+| **Windows 10/11** (WinRT) | Yes (built-in chip) | Yes (built-in chip) | USB dongle + WinUSB only |
+| **macOS** (CoreBluetooth) | Yes (built-in chip) | Yes (built-in chip) | USB dongle + libusb only |
+
+> **Note:** `os_ble_bridge.py` bridges your **host OS Bluetooth** (so phones/tablets/real BLE sensors can interact with the gateway GUI/CLI). Direct raw-HCI bridging into ESP32/Pico firmware sketches uses Bumble (`hci-socket:0` / `usb:0`) or Virtual BLE rooms (`/api/ble-gateway?sessionId=...`).
