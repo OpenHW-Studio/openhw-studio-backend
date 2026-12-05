@@ -21,7 +21,8 @@
         "ESP32Servo",
         "LedControl",
         "LiquidCrystal",
-        "OneWire"
+        "OneWire",
+        "Blynk"
     ],
     "cached": [
         "Adafruit GFX Library@2.0.0",
