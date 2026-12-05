@@ -34,8 +34,9 @@ RUN arduino-cli config init && \
     arduino-cli core update-index && \
     arduino-cli core install arduino:avr && \
     arduino-cli core install rp2040:rp2040 && \
-    arduino-cli core install esp32:esp32 && \
+    arduino-cli core install esp32:esp32@3.3.10 && \
     arduino-cli core install STMicroelectronics:stm32 && \
+    test -f /root/.arduino15/packages/esp32/hardware/esp32/3.3.10/libraries/BLE/src/BLEDevice.h && \
     mkdir -p /tmp/dummy_rp2040/dummy_rp2040 && \
     echo 'void setup(){} void loop(){}' > /tmp/dummy_rp2040/dummy_rp2040/dummy_rp2040.ino && \
     arduino-cli compile --fqbn rp2040:rp2040:rpipico /tmp/dummy_rp2040/dummy_rp2040 || true && \

@@ -13,6 +13,7 @@ import authRoutes from './routes/auth.js';
 import { registerLiveSimulationWebSocket } from './services/liveSimulationService.js';
 import { initCompilerBoot } from './compiler/libraryBoot.js';
 import { initCompilerModule, isCompilerRole, isMainRole } from './compiler/index.js';
+import { initLibraryIndexService } from './services/libraryIndexService.js';
 import { startAccountPurgeWorker } from './workers/accountPurgeWorker.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -47,8 +48,12 @@ console.log(`
 `);
 
 // Library pool + compile cache boot — owned by the compiler process
-// (ROLE=compiler, or single-service local dev). ROLE=main skips it.
+// (ROLE=compiler, or single-service local dev). ROLE=main skips it, but still
+// needs the in-memory library index for /api/lib-search.
 await initCompilerBoot();
+if (isMainRole()) {
+  initLibraryIndexService();
+}
 
 let isDbConnected = false;
 if (isCompilerRole()) {
