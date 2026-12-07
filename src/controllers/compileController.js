@@ -12,6 +12,7 @@ import { getCost } from '../services/resourceManager.js';
 import { resolveBoard, normalizeArtifactRequest } from '../compiler/boardRegistry.js';
 import { selectArtifacts, toLegacyPayload } from '../compiler/artifactSelector.js';
 import { getCompileResultFromCache, setCompileResultCache } from '../compiler/resultCache.js';
+import { compileWithPicoSdk } from '../compiler/boards/picoSdk.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,6 +20,20 @@ const __dirname = path.dirname(__filename);
 const ARDUINO_CLI_PATH = process.env.ARDUINO_CLI_PATH || 'arduino-cli';
 const TEMP_DIR = path.resolve(__dirname, '../../temp');
 const COMPILE_WORKSPACE_ROOT = path.join(TEMP_DIR, 'compile-workspaces');
+const ARDUINO_CORE_CACHE_DIR = path.join(TEMP_DIR, 'arduino-core-cache');
+const workspaceLocks = new Map();
+
+function withWorkspaceLock(scopeHash, fn) {
+    const prev = workspaceLocks.get(scopeHash) || Promise.resolve();
+    const next = prev.then(fn, fn);
+    const cleanup = next.finally(() => {
+        if (workspaceLocks.get(scopeHash) === cleanup) {
+            workspaceLocks.delete(scopeHash);
+        }
+    });
+    workspaceLocks.set(scopeHash, cleanup);
+    return next;
+}
 // Workspace GC caps (env-configurable for Docker deploys):
 // COMPILE_WORKSPACE_TTL_MS — workspace age before cleanup (default 12 h).
 // COMPILE_WORKSPACE_MAX    — max live workspaces kept (default 48).
@@ -488,6 +503,18 @@ export const compileArduinoCode = async (req, res) => {
     }
 
     const normalizedBuilder = String(builder || '').trim() || board.defaultBuilder;
+    const allowedBuilders = board.supportedBuilders || [board.defaultBuilder];
+    if (!allowedBuilders.includes(normalizedBuilder)) {
+        return sendCompileFailure(
+            res,
+            400,
+            {
+                error: `Unsupported builder "${normalizedBuilder}" for ${board.label}.`,
+                details: `Supported builders: ${allowedBuilders.join(', ')}`,
+            },
+            { builder: normalizedBuilder, fqbn: targetFqbn, stage: 'request' }
+        );
+    }
     const wantedArtifacts = normalizeArtifactRequest(requestedArtifacts, board);
 
     const sizeError = checkCompileInputSize({ code, files });
@@ -624,6 +651,7 @@ export const compileArduinoCode = async (req, res) => {
         'compile',
         '--fqbn', targetFqbn,
         '--build-path', buildDir,
+        '--build-cache-path', ARDUINO_CORE_CACHE_DIR,
         '--jobs', '4',
         ...ccacheProps,
         ...mapFlag,
@@ -633,14 +661,13 @@ export const compileArduinoCode = async (req, res) => {
     cliArgs.push(sketchDir);
 
       try {
-      await enqueueCompile(getCost(board?.costTarget || 'uno', 'compile'), () => new Promise((resolve) => {
-          execFile(ARDUINO_CLI_PATH, cliArgs, {
-              env: { ...process.env, CC_CACHE_ENABLED: '1', CCACHE_MAXSIZE: '2G' }
-          }, (error, stdout, stderr) => {
+      fs.mkdirSync(ARDUINO_CORE_CACHE_DIR, { recursive: true });
+      await enqueueCompile(getCost(board?.costTarget || 'uno', 'compile'), () => withWorkspaceLock(workspaceScopeHash, () => new Promise((resolve) => {
+          const onCompileDone = (error, stdout, stderr) => {
         if (error) {
             console.error('Compile error:', error || stdout);
             cleanupCompileWorkspace(sketchDir, buildDir);
-            return sendCompileFailure(
+            sendCompileFailure(
                 res,
                 400,
                 {
@@ -649,6 +676,7 @@ export const compileArduinoCode = async (req, res) => {
                 },
                 { builder: normalizedBuilder, fqbn: targetFqbn, stage: 'compile' }
             );
+            return resolve();
         }
 
         const { artifacts, outputFiles } = selectArtifacts(buildDir, wantedArtifacts, sketchFolderName);
@@ -697,11 +725,22 @@ export const compileArduinoCode = async (req, res) => {
         responsePayload.intelHex = primaryName === 'hex' ? primaryPayload : '';
 
         setCompileResultCache(requestHash, responsePayload);
-        cleanupCompileWorkspace(sketchDir, buildDir);
+        // Keep sketchDir/buildDir intact so arduino-cli reuses compiled core &
+        // library object files across edits; pruneCompileWorkspaces() caps disk usage.
+        clearWorkspaceSources(sketchDir);
         res.json({ ...responsePayload });
         resolve();
-      });
-      }));
+      };
+      if (normalizedBuilder === 'pico-sdk') {
+          compileWithPicoSdk({ sketchDir, buildDir, fqbn: targetFqbn, code, validFiles })
+              .then(({ error, stdout, stderr }) => onCompileDone(error, stdout, stderr))
+              .catch((err) => onCompileDone(err, '', err?.message || ''));
+      } else {
+          execFile(ARDUINO_CLI_PATH, cliArgs, {
+              env: { ...process.env, CC_CACHE_ENABLED: '1', CCACHE_MAXSIZE: '2G' }
+          }, onCompileDone);
+      }
+      })));
       } catch (poolErr) {
           if (poolErr?.code === 'POOL_FULL') {
               res.setHeader('Retry-After', String(poolErr.retryAfterSec || 30));

@@ -62,6 +62,7 @@ const BOARD_DEFINITIONS = Object.freeze([
         // entry for Pico 2 FQBNs to resolve here.
         fqbnMatchers: ['rpipico2', 'rp2350', 'rpipico2w', 'wiznet_5500_evb_pico2', 'pico2'],
         defaultBuilder: 'arduino-cli',
+        supportedBuilders: Object.freeze(['arduino-cli', 'pico-sdk']),
         supportedArtifacts: Object.freeze(['uf2', 'elf', 'map']),
         defaultArtifacts: Object.freeze(['uf2', 'elf']),
         costTarget: 'pico',
@@ -71,6 +72,7 @@ const BOARD_DEFINITIONS = Object.freeze([
         label: 'Raspberry Pi Pico (RP2040)',
         fqbnMatchers: ['rp2040:rp2040', 'rpipico', 'rpipicow', 'wiznet_5500_evb_pico', 'wiznet_6300'],
         defaultBuilder: 'arduino-cli',
+        supportedBuilders: Object.freeze(['arduino-cli', 'pico-sdk']),
         supportedArtifacts: Object.freeze(['uf2', 'elf', 'map']),
         defaultArtifacts: Object.freeze(['uf2', 'elf']),
         costTarget: 'pico',

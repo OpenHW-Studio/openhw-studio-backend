@@ -1,4 +1,5 @@
 import jwt from "jsonwebtoken";
+import mongoose from "mongoose";
 import User from "../models/User.js";
 
 const parseCookieToken = (cookieHeader = "") => {
@@ -31,6 +32,9 @@ export const protectRoute = async (req, res, next) => {
     console.log("[Auth] Verifying token (prefix):", token.substring(0, 10) + "...");
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     console.log("[Auth] Decoded token:", decoded);
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({ message: "Database connecting, please retry." });
+    }
     const user = await User.findById(decoded.id).select("-password");
     if (!user) {
       console.log("[Auth] User not found for ID:", decoded.id);
@@ -106,7 +110,7 @@ export const optionalAuth = async (req, res, next) => {
 
     // NOTE: no ?token= query fallback (see protectRoute).
     const token = bearerToken || cookieToken;
-    if (token && process.env.JWT_SECRET) {
+    if (token && process.env.JWT_SECRET && mongoose.connection.readyState === 1) {
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
       const user = await User.findById(decoded.id).select("-password");
       if (user) {
