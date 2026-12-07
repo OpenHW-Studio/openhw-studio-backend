@@ -200,7 +200,7 @@ app.use(createInMemoryRateLimiter({
   windowMs: 60 * 1000,
   limit: (req) => {
     const p = req.path || req.originalUrl || '';
-    if (p.includes('/admin')) return 600;
+    if (p.includes('/admin') || p.startsWith('/api/compile/jobs/')) return 600;
     if (req.method === 'POST' && (p === '/api/compile' || p.endsWith('/compile') || p.endsWith('/compile/diagnostics'))) {
       return COMPILE_RATE_LIMIT;
     }
@@ -240,6 +240,7 @@ app.get('/api/health', (req, res) => {
 if (isCompilerRole()) {
   // PORT is defined at startup
   const server = http.createServer(app);
+  server.requestTimeout = 300000;
   server.listen(PORT, () => {
     console.log(`OpenHW Studio Compiler Worker running on port ${PORT}`);
   });
@@ -298,6 +299,7 @@ const classroomAssetsDir = process.env.CLASSROOM_UPLOADS_DIR
 app.use('/api/assets/classroom', express.static(classroomAssetsDir));
 // PORT is defined at startup
 const server = http.createServer(app);
+server.requestTimeout = 300000;
 await registerLiveSimulationWebSocket(server);
 
 server.listen(PORT, async () => {
