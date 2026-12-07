@@ -20,7 +20,8 @@ const __dirname = path.dirname(__filename);
 const ARDUINO_CLI_PATH = process.env.ARDUINO_CLI_PATH || 'arduino-cli';
 const TEMP_DIR = path.resolve(__dirname, '../../temp');
 const COMPILE_WORKSPACE_ROOT = path.join(TEMP_DIR, 'compile-workspaces');
-const ARDUINO_CORE_CACHE_DIR = path.join(TEMP_DIR, 'arduino-core-cache');
+const ARDUINO_CORE_CACHE_DIR = process.env.ARDUINO_CORE_CACHE_DIR
+    || (fs.existsSync('/opt/arduino-core-cache') ? '/opt/arduino-core-cache' : path.join(TEMP_DIR, 'arduino-core-cache'));
 const workspaceLocks = new Map();
 
 function withWorkspaceLock(scopeHash, fn) {
@@ -612,8 +613,11 @@ export const compileArduinoCode = async (req, res) => {
     }
 
     // Parse and resolve libraries from the optional libraries_txt field
+    const tCompileStart = Date.now();
     const libraryEntries = parseLibrariesTxt(req.body?.libraries_txt);
+    const tLibStart = Date.now();
     const libraryPaths   = await ensureLibrariesForCompile(libraryEntries);
+    const tLibMs = Date.now() - tLibStart;
     const libraryFlags   = libraryPaths.flatMap(p => ['--libraries', p]);
 
     // Determine target
@@ -647,12 +651,13 @@ export const compileArduinoCode = async (req, res) => {
         ? ['--build-property', 'compiler.c.elf.extra_flags=-Wl,-Map,{build.path}/{build.project_name}.map']
         : [];
 
+    const compileJobs = String(Math.max(1, Math.min(4, Number(process.env.COMPILE_JOBS || os.cpus().length || 2))));
     const cliArgs = [
         'compile',
         '--fqbn', targetFqbn,
         '--build-path', buildDir,
         '--build-cache-path', ARDUINO_CORE_CACHE_DIR,
-        '--jobs', '4',
+        '--jobs', compileJobs,
         ...ccacheProps,
         ...mapFlag,
         ...libraryFlags,
@@ -662,8 +667,14 @@ export const compileArduinoCode = async (req, res) => {
 
       try {
       fs.mkdirSync(ARDUINO_CORE_CACHE_DIR, { recursive: true });
+      const buildDirFilesBefore = fs.existsSync(buildDir) ? fs.readdirSync(buildDir).length : 0;
+      const tQueueStart = Date.now();
       await enqueueCompile(getCost(board?.costTarget || 'uno', 'compile'), () => withWorkspaceLock(workspaceScopeHash, () => new Promise((resolve) => {
+          const tQueueMs = Date.now() - tQueueStart;
+          const tExecStart = Date.now();
           const onCompileDone = (error, stdout, stderr) => {
+        const tExecMs = Date.now() - tExecStart;
+        console.log(`[CompileTiming] fqbn=${targetFqbn} builder=${normalizedBuilder} libs=${tLibMs}ms queue=${tQueueMs}ms exec=${tExecMs}ms total=${Date.now() - tCompileStart}ms buildDirFilesBefore=${buildDirFilesBefore} ok=${!error}`);
         if (error) {
             console.error('Compile error:', error || stdout);
             cleanupCompileWorkspace(sketchDir, buildDir);
