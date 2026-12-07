@@ -111,6 +111,7 @@ services:
     environment:
       - PORT=5001
       - ROLE=compiler
+      - JWT_SECRET=${JWT_SECRET}
       - SESSION_SECRET=${SESSION_SECRET}
       # Cache storage limits (MB, LRU-evicted past the cap).
       # Library downloads (persistent volume) + compiled firmware (tmpfs).
