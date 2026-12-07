@@ -107,12 +107,23 @@ def collect_stats():
         if status:
             try:
                 stats = container.stats(stream=False)
-                cpu_delta = stats["cpu_stats"]["cpu_usage"]["total_usage"] - stats["precpu_stats"]["cpu_usage"]["total_usage"]
-                system_delta = stats["cpu_stats"]["system_cpu_usage"] - stats["precpu_stats"]["system_cpu_usage"]
-                if system_delta > 0:
-                    cpu_pct = (cpu_delta / system_delta) * len(stats["cpu_stats"]["cpu_usage"]["percpu_usage"]) * 100
-                mem_usage = f"{round(stats['memory_stats']['usage'] / 1024 / 1024, 1)} MB"
-            except: pass
+                cpu_usage = stats.get("cpu_stats", {}).get("cpu_usage", {})
+                pre_cpu_usage = stats.get("precpu_stats", {}).get("cpu_usage", {})
+                cpu_delta = cpu_usage.get("total_usage", 0) - pre_cpu_usage.get("total_usage", 0)
+                system_delta = stats.get("cpu_stats", {}).get("system_cpu_usage", 0) - stats.get("precpu_stats", {}).get("system_cpu_usage", 0)
+                num_cpus = stats.get("cpu_stats", {}).get("online_cpus") or len(cpu_usage.get("percpu_usage") or []) or 1
+                if system_delta > 0 and cpu_delta >= 0:
+                    cpu_pct = (cpu_delta / system_delta) * num_cpus * 100.0
+            except Exception:
+                pass
+            try:
+                mem_stats = stats.get("memory_stats", {})
+                mem_bytes = mem_stats.get("usage", 0) - mem_stats.get("stats", {}).get("inactive_file", 0)
+                if mem_bytes < 0:
+                    mem_bytes = mem_stats.get("usage", 0)
+                mem_usage = f"{round(mem_bytes / 1024 / 1024, 1)} MB"
+            except Exception:
+                pass
 
         # Get Image info
         image_id = container.image.id.split(':')[-1][:12] # Short hash
@@ -138,8 +149,28 @@ def generate_html():
     vm = get_vm_stats()
     
     try:
-        docker_df_output = subprocess.run(["docker", "system", "df"], capture_output=True, text=True).stdout
-        docker_images_output = subprocess.run(["docker", "image", "ls"], capture_output=True, text=True).stdout
+        df_info = client.df()
+        imgs = df_info.get("Images") or []
+        cnts = df_info.get("Containers") or []
+        vols = df_info.get("Volumes") or []
+        bcache = df_info.get("BuildCache") or []
+        fmt_mb = lambda b: f"{round((b or 0) / 1024 / 1024, 1)} MB"
+        df_lines = [
+            f"{'TYPE':<14} {'TOTAL':<7} {'ACTIVE':<7} {'SIZE':<12}",
+            f"{'Images':<14} {len(imgs):<7} {sum(1 for i in imgs if (i.get('Containers') or 0) > 0):<7} {fmt_mb(sum(i.get('Size', 0) for i in imgs)):<12}",
+            f"{'Containers':<14} {len(cnts):<7} {sum(1 for c in cnts if c.get('State') == 'running'):<7} {fmt_mb(sum(c.get('SizeRw', 0) for c in cnts)):<12}",
+            f"{'Local Volumes':<14} {len(vols):<7} {sum(1 for v in vols if (v.get('UsageData', {}).get('RefCount') or 0) > 0):<7} {fmt_mb(sum(v.get('UsageData', {}).get('Size', 0) for v in vols)):<12}",
+            f"{'Build Cache':<14} {len(bcache):<7} {sum(1 for b in bcache if b.get('InUse')):<7} {fmt_mb(sum(b.get('Size', 0) for b in bcache)):<12}",
+        ]
+        docker_df_output = "\n".join(df_lines)
+
+        img_lines = [f"{'REPOSITORY:TAG':<58} {'IMAGE ID':<14} {'SIZE':<10}"]
+        for im in client.images.list():
+            tag = ", ".join(im.tags) if im.tags else "<none>:<none>"
+            short_id = (im.short_id or "").replace("sha256:", "")[:12]
+            size_mb = fmt_mb(im.attrs.get("Size", 0))
+            img_lines.append(f"{tag[:57]:<58} {short_id:<14} {size_mb:<10}")
+        docker_images_output = "\n".join(img_lines)
     except Exception as e:
         docker_df_output = f"Error fetching docker storage: {e}"
         docker_images_output = ""
@@ -353,4 +384,5 @@ def get_status():
 if __name__ == "__main__":
     t = threading.Thread(target=watchdog, daemon=True)
     t.start()
-    app.run(host="0.0.0.0", port=8080)
+    from waitress import serve
+    serve(app, host="0.0.0.0", port=8080)

@@ -714,6 +714,76 @@ export const compileArduinoCode = async (req, res) => {
       }
 };
 
+const COMPILE_JOB_TTL_MS = 10 * 60 * 1000;
+const compileJobs = new Map();
+
+function pruneCompileJobs() {
+    const cutoff = Date.now() - COMPILE_JOB_TTL_MS;
+    for (const [id, job] of compileJobs.entries()) {
+        if (job.updatedAt < cutoff) compileJobs.delete(id);
+    }
+}
+
+export const compileArduinoAsync = (req, res) => {
+    pruneCompileJobs();
+    const jobId = crypto.randomUUID();
+    const now = Date.now();
+    compileJobs.set(jobId, { status: 'pending', statusCode: 202, body: null, createdAt: now, updatedAt: now });
+
+    const reqSnapshot = {
+        body: req.body,
+        headers: req.headers,
+        user: req.user,
+        ip: req.ip,
+        method: req.method,
+        url: req.url,
+    };
+
+    const virtualRes = {
+        _statusCode: 200,
+        _headers: {},
+        setHeader(k, v) { this._headers[String(k).toLowerCase()] = v; },
+        status(code) { this._statusCode = code; return this; },
+        json(body) {
+            const entry = compileJobs.get(jobId);
+            if (entry) {
+                entry.status = this._statusCode >= 400 ? 'failed' : 'done';
+                entry.statusCode = this._statusCode;
+                entry.body = body;
+                entry.updatedAt = Date.now();
+            }
+            return this;
+        },
+    };
+
+    Promise.resolve(compileArduinoCode(reqSnapshot, virtualRes)).catch((err) => {
+        const entry = compileJobs.get(jobId);
+        if (entry && entry.status === 'pending') {
+            entry.status = 'failed';
+            entry.statusCode = 500;
+            entry.body = { error: err?.message || 'Compilation failed unexpectedly' };
+            entry.updatedAt = Date.now();
+        }
+    });
+
+    return res.status(202).json({ jobId, status: 'pending' });
+};
+
+export const getCompileJobStatus = (req, res) => {
+    pruneCompileJobs();
+    const job = compileJobs.get(String(req.params.jobId || ''));
+    if (!job) {
+        return res.status(404).json({ error: 'Compile job not found or expired' });
+    }
+    if (job.status === 'pending') {
+        return res.json({ status: 'pending' });
+    }
+    if (job.status === 'failed') {
+        return res.json({ status: 'failed', httpStatus: job.statusCode, error: job.body });
+    }
+    return res.json({ status: 'done', result: job.body });
+};
+
 function resolveAvrdudeExecutable() {
     const isWin = os.platform() === 'win32';
     const exeName = isWin ? 'avrdude.exe' : 'avrdude';

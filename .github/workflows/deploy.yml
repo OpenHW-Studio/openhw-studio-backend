@@ -289,6 +289,9 @@ jobs:
           docker builder prune -af
 
       - name: Watch Deployed Containers & Logs (3 min)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           cd /opt/openhw/backend
           WATCH_SERVICES="backend network-gateway"
@@ -299,13 +302,33 @@ jobs:
             WATCH_SERVICES="$WATCH_SERVICES health-agent"
           fi
 
+          send_logs_telegram() {
+            local caption="$1"
+            shift
+            local svcs="$*"
+            local log_file="/tmp/backend-deploy-logs-${{ github.run_id }}.txt"
+            {
+              echo "=== Stack Status ==="
+              docker compose -f docker-compose.prod.yml ps || true
+              for svc in $svcs; do
+                echo "=== $svc Logs (tail 200) ==="
+                docker compose -f docker-compose.prod.yml logs --tail=200 "$svc" || true
+              done
+            } > "$log_file" 2>&1
+            if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+              curl -sf -F "chat_id=$TELEGRAM_CHAT_ID" -F "document=@$log_file" -F "caption=$caption" \
+                "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" >/dev/null || true
+            fi
+            rm -f "$log_file"
+          }
+
           declare -A CIDS
           declare -A START_RESTARTS
           for svc in $WATCH_SERVICES; do
             CID=$(docker compose -f docker-compose.prod.yml ps -q "$svc")
             if [ -z "$CID" ]; then
-              echo "::error::$svc container not found!"
-              docker compose -f docker-compose.prod.yml logs --tail=200 "$svc" || true
+              echo "::error::$svc container not found! Sending logs privately to Telegram."
+              send_logs_telegram "🚨 Backend $svc container not found (run ${{ github.run_id }})" $WATCH_SERVICES
               exit 1
             fi
             CIDS["$svc"]="$CID"
@@ -323,21 +346,16 @@ jobs:
               echo "[check $i/18] $svc: status=$STATUS restarts=$RESTARTS oom=$OOM"
 
               if [ "$STATUS" != "running" ] || [ "$RESTARTS" -gt "${START_RESTARTS[$svc]}" ] || [ "$OOM" = "true" ]; then
-                echo "::error::$svc crashed or restarted during 3-minute watch!"
-                docker compose -f docker-compose.prod.yml ps || true
+                echo "::error::$svc crashed or restarted during 3-minute watch! Logs sent privately to Telegram."
                 docker inspect -f 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}}' "$CID" || true
-                docker compose -f docker-compose.prod.yml logs --tail=200 "$svc" || true
+                send_logs_telegram "🚨 Backend $svc crashed/restarted during 3-min watch (run ${{ github.run_id }})" $WATCH_SERVICES
                 exit 1
               fi
             done
           done
 
-          echo "=== Stack Status ==="
-          docker compose -f docker-compose.prod.yml ps
-          for svc in $WATCH_SERVICES; do
-            echo "=== $svc Recent Logs ==="
-            docker compose -f docker-compose.prod.yml logs --tail=50 "$svc" || true
-          done
+          send_logs_telegram "✅ Backend 3-min post-deploy logs [$WATCH_SERVICES] (run ${{ github.run_id }})" $WATCH_SERVICES
+          echo "3-minute watch complete — container logs sent privately to Telegram."
 
   agent_deployed:
     name: Notify Health Agent Updated
