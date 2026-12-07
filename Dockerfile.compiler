@@ -37,12 +37,19 @@ RUN arduino-cli config init && \
     arduino-cli core install esp32:esp32@3.3.10 && \
     arduino-cli core install STMicroelectronics:stm32 && \
     test -f /root/.arduino15/packages/esp32/hardware/esp32/3.3.10/libraries/BLE/src/BLEDevice.h && \
-    mkdir -p /tmp/dummy_sketch/dummy_sketch /app/temp/arduino-core-cache && \
+    mkdir -p /tmp/dummy_sketch/dummy_sketch /opt/arduino-core-cache && \
     echo 'void setup(){} void loop(){}' > /tmp/dummy_sketch/dummy_sketch/dummy_sketch.ino && \
-    arduino-cli compile --fqbn arduino:avr:uno --build-cache-path /app/temp/arduino-core-cache /tmp/dummy_sketch/dummy_sketch || true && \
-    arduino-cli compile --fqbn rp2040:rp2040:rpipico --build-cache-path /app/temp/arduino-core-cache /tmp/dummy_sketch/dummy_sketch || true && \
-    arduino-cli compile --fqbn esp32:esp32:esp32 --build-cache-path /app/temp/arduino-core-cache /tmp/dummy_sketch/dummy_sketch || true && \
-    arduino-cli compile --fqbn STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8 --build-cache-path /app/temp/arduino-core-cache /tmp/dummy_sketch/dummy_sketch || true && \
+    for fqbn in \
+      arduino:avr:uno \
+      rp2040:rp2040:rpipico \
+      rp2040:rp2040:rpipico2 \
+      esp32:esp32:esp32 \
+      esp32:esp32:esp32s3 \
+      esp32:esp32:esp32c3 \
+      esp32:esp32:esp32c6 \
+      STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8; do \
+      arduino-cli compile --fqbn "$fqbn" --build-cache-path /opt/arduino-core-cache /tmp/dummy_sketch/dummy_sketch || true; \
+    done && \
     rm -rf /tmp/dummy_sketch && \
     rm -rf /root/.arduino15/staging/*
 
