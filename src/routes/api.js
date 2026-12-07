@@ -131,6 +131,8 @@ if (isMainRole()) {
   // routes/compile.js: guest compile stays public; flash/ports require
   // protectRoute (401s surface from the worker, enforced again there).
   router.post('/compile', proxyCompileToWorker);
+  router.post('/compile/async', proxyCompileToWorker);
+  router.get('/compile/jobs/:jobId', proxyCompileToWorker);
   router.post('/compile/diagnostics', proxyCompileToWorker);
   router.post('/compile/flash', protectRoute, proxyCompileToWorker);
   router.get('/compile/ports', protectRoute, proxyCompileToWorker);

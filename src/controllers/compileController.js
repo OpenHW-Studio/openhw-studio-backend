@@ -645,7 +645,7 @@ export const compileArduinoCode = async (req, res) => {
                 400,
                 {
                     error: 'Compilation failed',
-                    details: stderr || stdout,
+                    details: stderr || stdout || error?.message || '',
                 },
                 { builder: normalizedBuilder, fqbn: targetFqbn, stage: 'compile' }
             );
