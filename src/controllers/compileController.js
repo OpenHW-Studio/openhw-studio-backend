@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { execFile } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import crypto from 'crypto';
 import os from 'os';
 import { fileURLToPath } from 'url';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url';
 import { parseLibrariesTxt } from '../services/libraryTxtParser.js';
 import { ensureLibrariesForCompile } from '../services/dynamicLibraryManager.js';
 import { enqueueCompile } from '../services/compileQueueManager.js';
-import { getCost } from '../services/resourceManager.js';
+import { getCost, getStatus as getResourceStatus } from '../services/resourceManager.js';
 import { resolveBoard, normalizeArtifactRequest } from '../compiler/boardRegistry.js';
 import { selectArtifacts, toLegacyPayload } from '../compiler/artifactSelector.js';
 import { getCompileResultFromCache, setCompileResultCache } from '../compiler/resultCache.js';
@@ -22,6 +22,27 @@ const TEMP_DIR = path.resolve(__dirname, '../../temp');
 const COMPILE_WORKSPACE_ROOT = path.join(TEMP_DIR, 'compile-workspaces');
 const ARDUINO_CORE_CACHE_DIR = process.env.ARDUINO_CORE_CACHE_DIR
     || (fs.existsSync('/opt/arduino-core-cache') ? '/opt/arduino-core-cache' : path.join(TEMP_DIR, 'arduino-core-cache'));
+function readCcacheStats(ccacheDir) {
+    try {
+        const out = execFileSync('ccache', ['-s'], {
+            env: { ...process.env, CCACHE_DIR: ccacheDir },
+            timeout: 1500,
+            encoding: 'utf8',
+        });
+        const hitsMatch = out.match(/Hits:\s+(\d+)/i) || out.match(/cache hit.*?(\d+)/i);
+        const missMatch = out.match(/Misses:\s+(\d+)/i) || out.match(/cache miss\s+(\d+)/i);
+        const sizeMatch = out.match(/Cache size.*?:\s+([^\n]+)/i);
+        return {
+            available: true,
+            hits: hitsMatch ? Number(hitsMatch[1]) : null,
+            misses: missMatch ? Number(missMatch[1]) : null,
+            size: sizeMatch ? sizeMatch[1].trim() : null,
+        };
+    } catch (err) {
+        return { available: false, error: err?.code || err?.message || 'unavailable' };
+    }
+}
+
 const workspaceLocks = new Map();
 
 function withWorkspaceLock(scopeHash, fn) {
@@ -543,7 +564,11 @@ export const compileArduinoCode = async (req, res) => {
     const cacheHit = getCompileResultFromCache(requestHash);
     if (cacheHit) {
         console.log(`[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: ${targetFqbn}`);
-        return res.json({ ...cacheHit, cache: 'hit' });
+        return res.json({
+            ...cacheHit,
+            cache: 'hit',
+            timing: { ...(cacheHit.timing || {}), cacheHit: true, totalMs: 0 },
+        });
     }
 
     // Keep a persistent per-sketch workspace so toolchains can reuse object files.
@@ -649,6 +674,8 @@ export const compileArduinoCode = async (req, res) => {
           }
 
           const buildDirFilesBefore = fs.existsSync(buildDir) ? fs.readdirSync(buildDir).length : 0;
+          const ccacheDir = process.env.CCACHE_DIR || '/app/data/ccache';
+          const ccacheBefore = readCcacheStats(ccacheDir);
           const cliArgs = [
               'compile',
               '--fqbn', targetFqbn,
@@ -663,7 +690,47 @@ export const compileArduinoCode = async (req, res) => {
           const tExecStart = Date.now();
           const onCompileDone = (error, stdout, stderr) => {
         const tExecMs = Date.now() - tExecStart;
-        console.log(`[CompileTiming] fqbn=${targetFqbn} builder=${normalizedBuilder} libs=${tLibMs}ms queue=${tQueueMs}ms exec=${tExecMs}ms total=${Date.now() - tCompileStart}ms buildDirFilesBefore=${buildDirFilesBefore} ok=${!error}`);
+        const ccacheAfter = readCcacheStats(ccacheDir);
+        const coreCacheFiles = (() => {
+            try { return fs.existsSync(ARDUINO_CORE_CACHE_DIR) ? fs.readdirSync(ARDUINO_CORE_CACHE_DIR).length : 0; } catch { return -1; }
+        })();
+        const buildDirFilesAfter = (() => {
+            try { return fs.existsSync(buildDir) ? fs.readdirSync(buildDir).length : 0; } catch { return -1; }
+        })();
+        const mem = process.memoryUsage();
+        const timingInfo = {
+            fqbn: targetFqbn,
+            builder: normalizedBuilder,
+            libsMs: tLibMs,
+            queueMs: tQueueMs,
+            execMs: tExecMs,
+            totalMs: Date.now() - tCompileStart,
+            buildDirFilesBefore,
+            buildDirFilesAfter,
+            coreCacheFiles,
+            coreCacheDir: ARDUINO_CORE_CACHE_DIR,
+            jobs: Number(compileJobs),
+            cpus: os.cpus().length,
+            ccache: {
+                dir: ccacheDir,
+                available: ccacheAfter.available,
+                hitsDelta: (ccacheAfter.hits != null && ccacheBefore.hits != null) ? (ccacheAfter.hits - ccacheBefore.hits) : null,
+                missesDelta: (ccacheAfter.misses != null && ccacheBefore.misses != null) ? (ccacheAfter.misses - ccacheBefore.misses) : null,
+                hitsTotal: ccacheAfter.hits ?? null,
+                missesTotal: ccacheAfter.misses ?? null,
+                size: ccacheAfter.size ?? null,
+                error: ccacheAfter.error || null,
+            },
+            resources: {
+                rssMB: Math.round(mem.rss / 1048576),
+                heapMB: Math.round(mem.heapUsed / 1048576),
+                sysFreeMB: Math.round(os.freemem() / 1048576),
+                sysTotalMB: Math.round(os.totalmem() / 1048576),
+                load1m: Number((os.loadavg()[0] || 0).toFixed(2)),
+                pool: getResourceStatus(),
+            },
+        };
+        console.log(`[CompileTiming] fqbn=${targetFqbn} builder=${normalizedBuilder} libs=${tLibMs}ms queue=${tQueueMs}ms exec=${tExecMs}ms total=${timingInfo.totalMs}ms buildDirFilesBefore=${buildDirFilesBefore} coreCacheFiles=${coreCacheFiles} ccacheHits=${timingInfo.ccache.hitsDelta} ccacheMiss=${timingInfo.ccache.missesDelta} rss=${timingInfo.resources.rssMB}MB free=${timingInfo.resources.sysFreeMB}MB load=${timingInfo.resources.load1m} ok=${!error}`);
         if (error) {
             console.error('Compile error:', error || stdout);
             clearWorkspaceSources(sketchDir);
@@ -673,6 +740,7 @@ export const compileArduinoCode = async (req, res) => {
                 {
                     error: 'Compilation failed',
                     details: stderr || stdout || error?.message || '',
+                    timing: timingInfo,
                 },
                 { builder: normalizedBuilder, fqbn: targetFqbn, stage: 'compile' }
             );
@@ -723,6 +791,7 @@ export const compileArduinoCode = async (req, res) => {
         responsePayload.artifactPayload = primaryPayload;
         responsePayload.uf2 = primaryName === 'uf2' ? primaryPayload : '';
         responsePayload.intelHex = primaryName === 'hex' ? primaryPayload : '';
+        responsePayload.timing = timingInfo;
 
         setCompileResultCache(requestHash, responsePayload);
         // Keep sketchDir/buildDir intact so arduino-cli reuses compiled core &
