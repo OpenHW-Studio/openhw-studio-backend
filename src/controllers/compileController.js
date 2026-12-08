@@ -3,6 +3,7 @@ import path from 'path';
 import { execFile, execFileSync } from 'child_process';
 import crypto from 'crypto';
 import os from 'os';
+import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 
 import { parseLibrariesTxt } from '../services/libraryTxtParser.js';
@@ -22,6 +23,31 @@ const TEMP_DIR = path.resolve(__dirname, '../../temp');
 const COMPILE_WORKSPACE_ROOT = path.join(TEMP_DIR, 'compile-workspaces');
 const ARDUINO_CORE_CACHE_DIR = process.env.ARDUINO_CORE_CACHE_DIR
     || (fs.existsSync('/opt/arduino-core-cache') ? '/opt/arduino-core-cache' : path.join(TEMP_DIR, 'arduino-core-cache'));
+const GZIP_MIN_BYTES = 32 * 1024;
+
+function sendMaybeCompressedJson(req, res, statusCode, body) {
+    // virtualRes (used by compileArduinoAsync) only implements status().json()
+    if (typeof res?.send !== 'function') {
+        return res.status(statusCode).json(body);
+    }
+
+    const acceptEncoding = String(req?.headers?.['accept-encoding'] || '').toLowerCase();
+    const jsonStr = JSON.stringify(body);
+    if (!acceptEncoding.includes('gzip') || Buffer.byteLength(jsonStr, 'utf8') < GZIP_MIN_BYTES) {
+        return res.status(statusCode).type('application/json').send(jsonStr);
+    }
+
+    zlib.gzip(Buffer.from(jsonStr, 'utf8'), { level: 6 }, (err, compressed) => {
+        if (err) {
+            return res.status(statusCode).type('application/json').send(jsonStr);
+        }
+        res.status(statusCode);
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        return res.send(compressed);
+    });
+}
 function readCcacheStats(ccacheDir) {
     try {
         const out = execFileSync('ccache', ['-s'], {
@@ -592,7 +618,7 @@ export const compileArduinoCode = async (req, res) => {
     const cacheHit = getCompileResultFromCache(requestHash);
     if (cacheHit) {
         console.log(`[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: ${targetFqbn}`);
-        return res.json({
+        return sendMaybeCompressedJson(req, res, 200, {
             ...cacheHit,
             cache: 'hit',
             timing: { ...(cacheHit.timing || {}), cacheHit: true, totalMs: 0 },
@@ -825,7 +851,7 @@ export const compileArduinoCode = async (req, res) => {
         // Keep sketchDir/buildDir intact so arduino-cli reuses compiled core &
         // library object files across edits; pruneCompileWorkspaces() caps disk usage.
         clearWorkspaceSources(sketchDir);
-        res.json({ ...responsePayload });
+        sendMaybeCompressedJson(req, res, 200, { ...responsePayload });
         resolve();
       };
       if (normalizedBuilder === 'pico-sdk') {
@@ -924,7 +950,7 @@ export const getCompileJobStatus = (req, res) => {
     if (job.status === 'failed') {
         return res.json({ status: 'failed', httpStatus: job.statusCode, error: job.body });
     }
-    return res.json({ status: 'done', result: job.body });
+    return sendMaybeCompressedJson(req, res, 200, { status: 'done', result: job.body });
 };
 
 function resolveAvrdudeExecutable() {
