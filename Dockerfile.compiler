@@ -37,18 +37,28 @@ RUN arduino-cli config init && \
     arduino-cli core install esp32:esp32@3.3.10 && \
     arduino-cli core install STMicroelectronics:stm32 && \
     test -f /root/.arduino15/packages/esp32/hardware/esp32/3.3.10/libraries/BLE/src/BLEDevice.h && \
-    mkdir -p /tmp/dummy_sketch/dummy_sketch /opt/arduino-core-cache && \
-    echo 'void setup(){} void loop(){}' > /tmp/dummy_sketch/dummy_sketch/dummy_sketch.ino && \
+    for bin in /root/.arduino15/packages/*/tools/*/*/bin/*-gcc /root/.arduino15/packages/*/tools/*/*/bin/*-g++; do \
+      [ -f "$bin" ] && [ ! -L "$bin" ] || continue; \
+      mv "$bin" "${bin}.real" && \
+      printf '#!/bin/sh\nexec ccache "%s.real" "$@"\n' "$bin" > "$bin" && \
+      chmod +x "$bin"; \
+    done && \
+    mkdir -p /tmp/dummy_sketch/dummy_sketch /opt/arduino-core-cache /opt/ccache && \
+    printf '#include <Wire.h>\n#include <SPI.h>\nvoid setup(){}\nvoid loop(){}\n' > /tmp/dummy_sketch/dummy_sketch/dummy_sketch.ino && \
     for fqbn in \
       arduino:avr:uno \
       rp2040:rp2040:rpipico \
       rp2040:rp2040:rpipico2 \
+      STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8; do \
+      CCACHE_DIR=/opt/ccache CCACHE_MAXSIZE=2G arduino-cli compile --fqbn "$fqbn" --build-cache-path /opt/arduino-core-cache /tmp/dummy_sketch/dummy_sketch || true; \
+    done && \
+    printf '#include <WiFi.h>\n#include <Wire.h>\n#include <SPI.h>\n#include <FS.h>\n#include <SPIFFS.h>\n#include <HTTPClient.h>\n#include <WebServer.h>\n#include <Preferences.h>\nvoid setup(){}\nvoid loop(){}\n' > /tmp/dummy_sketch/dummy_sketch/dummy_sketch.ino && \
+    for fqbn in \
       esp32:esp32:esp32 \
       esp32:esp32:esp32s3 \
       esp32:esp32:esp32c3 \
-      esp32:esp32:esp32c6 \
-      STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8; do \
-      arduino-cli compile --fqbn "$fqbn" --build-cache-path /opt/arduino-core-cache /tmp/dummy_sketch/dummy_sketch || true; \
+      esp32:esp32:esp32c6; do \
+      CCACHE_DIR=/opt/ccache CCACHE_MAXSIZE=2G arduino-cli compile --fqbn "$fqbn" --build-cache-path /opt/arduino-core-cache /tmp/dummy_sketch/dummy_sketch || true; \
     done && \
     rm -rf /tmp/dummy_sketch && \
     rm -rf /root/.arduino15/staging/*
@@ -79,5 +89,5 @@ EXPOSE 5001
 ENV PORT=5001
 ENV ROLE=compiler
 
-CMD ["npm", "start"]
+CMD ["sh", "-c", "if [ -d /opt/ccache ] && [ ! -d /app/data/ccache/0 ]; then mkdir -p /app/data/ccache && cp -rn /opt/ccache/. /app/data/ccache/; fi && exec npm start"]
 # Trigger compiler-worker rebuild
