@@ -124,21 +124,14 @@ function shapeCompileResponse({ primary, artifacts, outputFiles, stdout, diagnos
 // src/compiler/resultCache.js — imported above as
 // getCompileResultFromCache / setCompileResultCache. Do not re-add locals here.
 
-let workspaceNonce = 0;
-
 function ensureCompileWorkspace(scopeHash, safeSketchName) {
-    // Per-request isolation: concurrent compiles of the SAME sketch used to
-    // share sketchDir+buildDir (clearWorkspaceSources rm + two arduino-cli
-    // on one build dir = guaranteed corruption → HTTP 400). Each request
-    // gets its own dirs (folder==ino rule preserved via the shared nonce);
-    // ccache keeps repeated builds fast, the result cache skips them
-    // entirely, and dirs are removed after artifacts are read into memory
-    // (see cleanupCompileWorkspace; prune backstops leftovers).
-    const nonce = `${Date.now().toString(36)}${(workspaceNonce = (workspaceNonce + 1) % 1296).toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
-    const sketchFolderName = `${safeSketchName}_${String(scopeHash || '').slice(0, 8) || '00000000'}_${nonce}`;
+    // Deterministic per-scope workspace so arduino-cli & pico-sdk reuse
+    // compiled library object files across edits; concurrent compiles for the
+    // same scopeHash are serialized by withWorkspaceLock().
+    const sketchFolderName = `${safeSketchName}_${String(scopeHash || '').slice(0, 8) || '00000000'}`;
     const scopeRoot = path.join(COMPILE_WORKSPACE_ROOT, String(scopeHash || 'default'));
     const sketchDir = path.join(scopeRoot, sketchFolderName);
-    const buildDir = path.join(scopeRoot, `build_${nonce}`);
+    const buildDir = path.join(scopeRoot, 'build');
 
     fs.mkdirSync(sketchDir, { recursive: true });
     fs.mkdirSync(buildDir, { recursive: true });
@@ -562,55 +555,18 @@ export const compileArduinoCode = async (req, res) => {
 
     pruneCompileWorkspaces();
 
-    let workspace = null;
-    let validFiles = [];
-    let mainSketchFile = '';
-    let sketchDir = '';
-    let buildDir = '';
-    let sketchFolderName = '';
-
-    try {
-        workspace = ensureCompileWorkspace(workspaceScopeHash, safeSketchName);
-        sketchDir = workspace.sketchDir;
-        buildDir = workspace.buildDir;
-        mainSketchFile = workspace.mainSketchFile;
-        sketchFolderName = workspace.sketchFolderName;
-
-        clearWorkspaceSources(sketchDir);
-        validFiles = stableSourceFiles(files);
-
-        const namedIno = validFiles.find((f) => {
-            const ext = path.extname(f.name).toLowerCase();
-            if (ext !== '.ino') return false;
-            const base = path.basename(f.name, ext);
-            return sanitizeSketchName(base) === safeSketchName;
-        });
-        const firstIno = validFiles.find((f) => path.extname(f.name).toLowerCase() === '.ino');
-        const mainSourceName = namedIno?.name || firstIno?.name || null;
-
-        validFiles
-            .filter((f) => !mainSourceName || f.name !== mainSourceName)
-            .forEach((f) => {
-                fs.writeFileSync(path.join(sketchDir, f.name), f.content);
-            });
-
-        const mainCode = (typeof code === 'string' && code.length > 0)
-            ? code
-            : (namedIno?.content || firstIno?.content || 'void setup(){}\nvoid loop(){}\n');
-
-        fs.writeFileSync(mainSketchFile, mainCode);
-    } catch (err) {
-        console.error('Error creating compile workspace:', err);
-        return sendCompileFailure(
-            res,
-            500,
-            {
-                error: 'Failed to create build workspace.',
-                details: err?.message || 'Unable to initialize compile workspace.',
-            },
-            { builder: normalizedBuilder, fqbn: targetFqbn, stage: 'workspace' }
-        );
-    }
+    const validFiles = stableSourceFiles(files);
+    const namedIno = validFiles.find((f) => {
+        const ext = path.extname(f.name).toLowerCase();
+        if (ext !== '.ino') return false;
+        const base = path.basename(f.name, ext);
+        return sanitizeSketchName(base) === safeSketchName;
+    });
+    const firstIno = validFiles.find((f) => path.extname(f.name).toLowerCase() === '.ino');
+    const mainSourceName = namedIno?.name || firstIno?.name || null;
+    const mainCode = (typeof code === 'string' && code.length > 0)
+        ? code
+        : (namedIno?.content || firstIno?.content || 'void setup(){}\nvoid loop(){}\n');
 
     // Parse and resolve libraries from the optional libraries_txt field
     const tCompileStart = Date.now();
@@ -651,33 +607,66 @@ export const compileArduinoCode = async (req, res) => {
         ? ['--build-property', 'compiler.c.elf.extra_flags=-Wl,-Map,{build.path}/{build.project_name}.map']
         : [];
 
-    const compileJobs = String(Math.max(1, Math.min(4, Number(process.env.COMPILE_JOBS || os.cpus().length || 2))));
-    const cliArgs = [
-        'compile',
-        '--fqbn', targetFqbn,
-        '--build-path', buildDir,
-        '--build-cache-path', ARDUINO_CORE_CACHE_DIR,
-        '--jobs', compileJobs,
-        ...ccacheProps,
-        ...mapFlag,
-        ...libraryFlags,
-    ];
-
-    cliArgs.push(sketchDir);
+    const compileJobs = String(Math.max(2, Math.min(8, Number(process.env.COMPILE_JOBS || os.cpus().length || 2))));
 
       try {
       fs.mkdirSync(ARDUINO_CORE_CACHE_DIR, { recursive: true });
-      const buildDirFilesBefore = fs.existsSync(buildDir) ? fs.readdirSync(buildDir).length : 0;
       const tQueueStart = Date.now();
       await enqueueCompile(getCost(board?.costTarget || 'uno', 'compile'), () => withWorkspaceLock(workspaceScopeHash, () => new Promise((resolve) => {
           const tQueueMs = Date.now() - tQueueStart;
+          let workspace = null;
+          let sketchDir = '';
+          let buildDir = '';
+          let mainSketchFile = '';
+          let sketchFolderName = '';
+
+          try {
+              workspace = ensureCompileWorkspace(workspaceScopeHash, safeSketchName);
+              sketchDir = workspace.sketchDir;
+              buildDir = workspace.buildDir;
+              mainSketchFile = workspace.mainSketchFile;
+              sketchFolderName = workspace.sketchFolderName;
+
+              clearWorkspaceSources(sketchDir);
+              validFiles
+                  .filter((f) => !mainSourceName || f.name !== mainSourceName)
+                  .forEach((f) => {
+                      fs.writeFileSync(path.join(sketchDir, f.name), f.content);
+                  });
+              fs.writeFileSync(mainSketchFile, mainCode);
+          } catch (err) {
+              console.error('Error creating compile workspace:', err);
+              sendCompileFailure(
+                  res,
+                  500,
+                  {
+                      error: 'Failed to create build workspace.',
+                      details: err?.message || 'Unable to initialize compile workspace.',
+                  },
+                  { builder: normalizedBuilder, fqbn: targetFqbn, stage: 'workspace' }
+              );
+              return resolve();
+          }
+
+          const buildDirFilesBefore = fs.existsSync(buildDir) ? fs.readdirSync(buildDir).length : 0;
+          const cliArgs = [
+              'compile',
+              '--fqbn', targetFqbn,
+              '--build-path', buildDir,
+              '--build-cache-path', ARDUINO_CORE_CACHE_DIR,
+              '--jobs', compileJobs,
+              ...ccacheProps,
+              ...mapFlag,
+              ...libraryFlags,
+              sketchDir,
+          ];
           const tExecStart = Date.now();
           const onCompileDone = (error, stdout, stderr) => {
         const tExecMs = Date.now() - tExecStart;
         console.log(`[CompileTiming] fqbn=${targetFqbn} builder=${normalizedBuilder} libs=${tLibMs}ms queue=${tQueueMs}ms exec=${tExecMs}ms total=${Date.now() - tCompileStart}ms buildDirFilesBefore=${buildDirFilesBefore} ok=${!error}`);
         if (error) {
             console.error('Compile error:', error || stdout);
-            cleanupCompileWorkspace(sketchDir, buildDir);
+            clearWorkspaceSources(sketchDir);
             sendCompileFailure(
                 res,
                 400,
@@ -748,7 +737,13 @@ export const compileArduinoCode = async (req, res) => {
               .catch((err) => onCompileDone(err, '', err?.message || ''));
       } else {
           execFile(ARDUINO_CLI_PATH, cliArgs, {
-              env: { ...process.env, CC_CACHE_ENABLED: '1', CCACHE_MAXSIZE: '2G' }
+              env: {
+                  ...process.env,
+                  CCACHE_DIR: process.env.CCACHE_DIR || '/app/data/ccache',
+                  CCACHE_MAXSIZE: process.env.CCACHE_MAXSIZE || '2G',
+                  CCACHE_NOHASHDIR: '1',
+                  CCACHE_BASEDIR: COMPILE_WORKSPACE_ROOT,
+              },
           }, onCompileDone);
       }
       })));
