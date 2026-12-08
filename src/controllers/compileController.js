@@ -43,6 +43,29 @@ function readCcacheStats(ccacheDir) {
     }
 }
 
+const CCACHE_REAL_PATH = (() => {
+    try {
+        const root = '/root/.arduino15/packages';
+        if (!fs.existsSync(root)) return '';
+        const dirs = [];
+        for (const pkg of fs.readdirSync(root)) {
+            const toolsDir = path.join(root, pkg, 'tools');
+            if (!fs.existsSync(toolsDir)) continue;
+            for (const tool of fs.readdirSync(toolsDir)) {
+                const toolPath = path.join(toolsDir, tool);
+                if (!fs.statSync(toolPath).isDirectory()) continue;
+                for (const ver of fs.readdirSync(toolPath)) {
+                    const realBin = path.join(toolPath, ver, 'bin.real');
+                    if (fs.existsSync(realBin)) dirs.push(realBin);
+                }
+            }
+        }
+        return dirs.join(':');
+    } catch {
+        return '';
+    }
+})();
+
 const workspaceLocks = new Map();
 
 function withWorkspaceLock(scopeHash, fn) {
@@ -808,10 +831,11 @@ export const compileArduinoCode = async (req, res) => {
           execFile(ARDUINO_CLI_PATH, cliArgs, {
               env: {
                   ...process.env,
-                  CCACHE_DIR: process.env.CCACHE_DIR || '/app/data/ccache',
+                  CCACHE_DIR: ccacheDir,
                   CCACHE_MAXSIZE: process.env.CCACHE_MAXSIZE || '2G',
                   CCACHE_NOHASHDIR: '1',
                   CCACHE_BASEDIR: COMPILE_WORKSPACE_ROOT,
+                  ...(CCACHE_REAL_PATH ? { CCACHE_PATH: CCACHE_REAL_PATH } : {}),
               },
           }, onCompileDone);
       }
