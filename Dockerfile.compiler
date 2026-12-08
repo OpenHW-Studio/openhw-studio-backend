@@ -57,7 +57,8 @@ RUN arduino-cli config init && \
       arduino:avr:uno \
       rp2040:rp2040:rpipico \
       rp2040:rp2040:rpipico2 \
-      STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8; do \
+      STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8 \
+      STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG; do \
       CCACHE_PATH="$CCACHE_REAL_PATH" CCACHE_DIR=/opt/ccache CCACHE_MAXSIZE=2G arduino-cli compile --fqbn "$fqbn" --build-cache-path /opt/arduino-core-cache /tmp/dummy_sketch/dummy_sketch || true; \
     done && \
     printf '#include <WiFi.h>\n#include <Wire.h>\n#include <SPI.h>\n#include <FS.h>\n#include <SPIFFS.h>\n#include <HTTPClient.h>\n#include <WebServer.h>\n#include <Preferences.h>\nvoid setup(){}\nvoid loop(){}\n' > /tmp/dummy_sketch/dummy_sketch/dummy_sketch.ino && \
@@ -97,5 +98,5 @@ EXPOSE 5001
 ENV PORT=5001
 ENV ROLE=compiler
 
-CMD ["sh", "-c", "if [ -d /opt/ccache ] && [ ! -d /app/data/ccache/0 ]; then mkdir -p /app/data/ccache && cp -rn /opt/ccache/. /app/data/ccache/; fi && exec npm start"]
+CMD ["sh", "-c", "if [ -d /opt/ccache ] && [ ! -f /app/data/ccache/.prewarmed_v1 ]; then mkdir -p /app/data/ccache && cp -rn /opt/ccache/. /app/data/ccache/ && touch /app/data/ccache/.prewarmed_v1; fi && exec npm start"]
 # Trigger compiler-worker rebuild

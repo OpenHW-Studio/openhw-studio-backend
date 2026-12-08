@@ -540,7 +540,12 @@ export const compileArduinoCode = async (req, res) => {
         );
     }
 
-    const normalizedBuilder = String(builder || '').trim() || board.defaultBuilder;
+    const rawBuilder = typeof builder === 'string'
+        ? builder.trim()
+        : (builder && typeof builder === 'object'
+            ? String(builder.value ?? builder.default ?? '').trim()
+            : '');
+    const normalizedBuilder = (rawBuilder === 'arduino-pico' ? 'arduino-cli' : rawBuilder) || board.defaultBuilder;
     const allowedBuilders = board.supportedBuilders || [board.defaultBuilder];
     if (!allowedBuilders.includes(normalizedBuilder)) {
         return sendCompileFailure(
