@@ -37,12 +37,6 @@ RUN arduino-cli config init && \
     arduino-cli core install esp32:esp32@3.3.10 && \
     arduino-cli core install STMicroelectronics:stm32 && \
     test -f /root/.arduino15/packages/esp32/hardware/esp32/3.3.10/libraries/BLE/src/BLEDevice.h && \
-    for bin in /root/.arduino15/packages/*/tools/*/*/bin/*-gcc /root/.arduino15/packages/*/tools/*/*/bin/*-g++; do \
-      [ -f "$bin" ] && [ ! -L "$bin" ] || continue; \
-      mv "$bin" "${bin}.real" && \
-      printf '#!/bin/sh\nexec ccache "%s.real" "$@"\n' "$bin" > "$bin" && \
-      chmod +x "$bin"; \
-    done && \
     mkdir -p /tmp/dummy_sketch/dummy_sketch /opt/arduino-core-cache /opt/ccache && \
     printf '#include <Wire.h>\n#include <SPI.h>\nvoid setup(){}\nvoid loop(){}\n' > /tmp/dummy_sketch/dummy_sketch/dummy_sketch.ino && \
     for fqbn in \
