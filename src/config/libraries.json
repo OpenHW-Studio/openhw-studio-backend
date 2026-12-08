@@ -26,12 +26,22 @@
     ],
     "cached": [
         "Adafruit GFX Library@2.0.0",
+        "Adafruit Motor Shield V2",
+        "Adafruit Motor Shield V2 Library",
+        "Adafruit NeoPixel@1.15.4",
+        "Adafruit PN532",
+        "Adafruit PN532 Library",
         "Adafruit SSD1306@2.5.18",
+        "Arduino Modbus",
         "ArduinoBLE@2.1.1",
         "FastLED",
+        "HTTPClient",
         "Keypad",
         "MFRC522",
+        "RF24",
+        "Sensirion SHT31",
         "Servo@1.1.8",
-        "TimerThree"
+        "TimerThree",
+        "WiFi"
     ]
 }
