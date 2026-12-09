@@ -440,7 +440,10 @@ function collectLibraryHeaders(libDir) {
 }
 
 function buildLibraryIndex() {
-    const roots = [PERM_DIR, CACHE_DIR, path.join(os.homedir(), 'Arduino', 'libraries')];
+    // Core-bundled libraries too (see coreLibraryRoots): without them the
+    // browser autofill cannot map HTTPClient.h/BLEDevice.h/... to a library
+    // name, so their ZIPs are never fetched and compiles die 'file not found'.
+    const roots = [PERM_DIR, CACHE_DIR, path.join(os.homedir(), 'Arduino', 'libraries'), ...coreLibraryRoots()];
     const headers = {};
     const headerScores = {};
     const libraries = {};
