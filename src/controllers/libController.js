@@ -487,8 +487,13 @@ function buildLibraryIndex() {
             try { if (!fs.statSync(full).isDirectory()) continue; } catch { continue; }
             const meta = parseLibProperties(path.join(full, 'library.properties'), entry);
             const key = meta.name.toLowerCase();
-            if (!libraries[key]) {
-                libraries[key] = { name: meta.name, version: meta.version, depends: meta.depends };
+            // Core-bundled entries win name collisions (HttpClient pool lib
+            // vs ESP32 core HTTPClient): roots loop pool-first, so only set
+            // from a core root when the existing entry came from the pool —
+            // track origin by preferring core roots scanned later.
+            const fromCore = coreLibraryRoots().includes(root);
+            if (!libraries[key] || (fromCore && libraries[key].__pool)) {
+                libraries[key] = { name: meta.name, version: meta.version, depends: meta.depends, ...(fromCore ? {} : { __pool: true }) };
             }
             const foundHeaders = meta.includes.length ? meta.includes : collectLibraryHeaders(full);
             const normLib = meta.name.replace(/[\s_-]+/g, '').toLowerCase();
@@ -513,7 +518,13 @@ export const getLibraryIndex = (req, res) => {
             _libIndexBuiltAt = now;
         }
         res.setHeader('Cache-Control', 'public, max-age=300');
-        return res.json(_libIndexCache);
+        const { headers, libraries } = _libIndexCache;
+        const cleanLibs = {};
+        for (const [k, v] of Object.entries(libraries)) {
+            const { __pool, ...rest } = v;
+            cleanLibs[k] = rest;
+        }
+        return res.json({ headers, libraries: cleanLibs });
     } catch (error) {
         console.error('[LibraryIndex] Failed to build library index:', error);
         return res.status(500).json({ error: 'Failed to build library index: ' + error.message });
