@@ -306,12 +306,35 @@ export const getLibrariesInfo = (req, res) => {
     return res.json({ libraries });
 };
 
+// Core-bundled libraries (WiFi, BLE, Preferences, HTTPClient, FS, ...)
+// live inside the installed hardware cores, never in the user pool. The
+// browser compiler's ZIP fallback (/api/lib-zip) needs them too: the
+// packed core sets ship only inc/core, so WiFi/Preferences/BLE/USBHID
+// sketches failed in-browser 'file not found' while backend (arduino-cli)
+// compiled them from the same dirs. Search every installed core version.
+function coreLibraryRoots() {
+    const roots = [];
+    const pkgsDir = path.join(os.homedir(), '.arduino15', 'packages');
+    if (!fs.existsSync(pkgsDir)) return roots;
+    for (const pkg of fs.readdirSync(pkgsDir, { withFileTypes: true })) {
+        if (!pkg.isDirectory()) continue;
+        const hwDir = path.join(pkgsDir, pkg.name, 'hardware', pkg.name);
+        if (!fs.existsSync(hwDir)) continue;
+        for (const ver of fs.readdirSync(hwDir, { withFileTypes: true })) {
+            if (!ver.isDirectory()) continue;
+            const libsDir = path.join(hwDir, ver.name, 'libraries');
+            if (fs.existsSync(libsDir)) roots.push(libsDir);
+        }
+    }
+    return roots;
+}
+
 function findLibraryDir(targetName) {
     const clean = String(targetName || '').trim();
     if (!clean || /[\/\\]|\.\./.test(clean)) return null;
     const underscored = clean.replace(/\s+/g, '_');
     const lower = clean.toLowerCase();
-    const roots = [PERM_DIR, CACHE_DIR, path.join(os.homedir(), 'Arduino', 'libraries')];
+    const roots = [PERM_DIR, CACHE_DIR, path.join(os.homedir(), 'Arduino', 'libraries'), ...coreLibraryRoots()];
 
     for (const root of roots) {
         if (!root || !fs.existsSync(root)) continue;

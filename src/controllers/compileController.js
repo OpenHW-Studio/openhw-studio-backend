@@ -14,6 +14,7 @@ import { resolveBoard, normalizeArtifactRequest } from '../compiler/boardRegistr
 import { selectArtifacts, toLegacyPayload } from '../compiler/artifactSelector.js';
 import { getCompileResultFromCache, setCompileResultCache } from '../compiler/resultCache.js';
 import { compileWithPicoSdk } from '../compiler/boards/picoSdk.js';
+import { resolveCcacheForCompile, findCcacheBin } from '../compiler/ccacheResolver.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,8 +22,10 @@ const __dirname = path.dirname(__filename);
 const ARDUINO_CLI_PATH = process.env.ARDUINO_CLI_PATH || 'arduino-cli';
 const TEMP_DIR = path.resolve(__dirname, '../../temp');
 const COMPILE_WORKSPACE_ROOT = path.join(TEMP_DIR, 'compile-workspaces');
-const ARDUINO_CORE_CACHE_DIR = process.env.ARDUINO_CORE_CACHE_DIR
-    || (fs.existsSync('/opt/arduino-core-cache') ? '/opt/arduino-core-cache' : path.join(TEMP_DIR, 'arduino-core-cache'));
+// NOTE: arduino-cli 1.5.1 deprecated --build-cache-path (writes NOTHING when
+// --build-path is explicit — verified). Core/object reuse comes from (a) the
+// persistent per-workspace --build-path dir below and (b) ccache (see
+// src/compiler/ccacheResolver.js). No separate core-cache dir exists anymore.
 const GZIP_MIN_BYTES = 32 * 1024;
 
 function sendMaybeCompressedJson(req, res, statusCode, body) {
@@ -49,8 +52,10 @@ function sendMaybeCompressedJson(req, res, statusCode, body) {
     });
 }
 function readCcacheStats(ccacheDir) {
+    const ccacheBin = findCcacheBin();
+    if (!ccacheBin) return { available: false, error: 'ccache binary not found on PATH (set COMPILE_CCACHE_BIN)' };
     try {
-        const out = execFileSync('ccache', ['-s'], {
+        const out = execFileSync(ccacheBin, ['-s'], {
             env: { ...process.env, CCACHE_DIR: ccacheDir },
             timeout: 1500,
             encoding: 'utf8',
@@ -626,11 +631,16 @@ export const compileArduinoCode = async (req, res) => {
     }
 
     // Keep a persistent per-sketch workspace so toolchains can reuse object files.
-    const workspaceScopeHash = crypto.createHash('sha1').update(JSON.stringify({
-        builder: normalizedBuilder,
-        fqbn: targetFqbn,
-        sketch: safeSketchName,
-    })).digest('hex');
+    // COMPILE_SHARED_FQBN_BUILDDIR=1 (opt-in): scope by FQBN only — different
+    // sketch names share one --build-path (core/lib objects compiled once per
+    // FQBN; per-sketch sketchDir + workspace lock still isolate sources).
+    // Default off: per-sketch workspaces (today's behavior).
+    const sharedFqbnBuildDir = process.env.COMPILE_SHARED_FQBN_BUILDDIR === '1';
+    const workspaceScopeHash = crypto.createHash('sha1').update(JSON.stringify(
+        sharedFqbnBuildDir
+            ? { builder: normalizedBuilder, fqbn: targetFqbn, shared: 'fqbn' }
+            : { builder: normalizedBuilder, fqbn: targetFqbn, sketch: safeSketchName }
+    )).digest('hex');
 
     pruneCompileWorkspaces();
 
@@ -658,25 +668,16 @@ export const compileArduinoCode = async (req, res) => {
     // Determine target
     const isAVR  = String(targetFqbn).includes('avr');
 
-    // Disabled for AVR because its platform.txt prepends compiler.path directly, which breaks the ccache command.
-    // Disabled for ARM cores (rp2040/esp32/stm32): their platform.txt files
-    // set compiler.c.cmd to an absolute toolchain path (e.g. pqt-gcc/...,
-    // esp-x32/..., xpack-arm-none-eabi-gcc/...), so prepending `ccache `
-    // produces `ccache <abs-path>` which execs a nonexistent binary.
-    // arduino-cli's own core cache already speeds rebuilds; re-enable only
-    // with per-core CC mapping (compiler.<tool>.cmd per platform).
-    const useCcache = false;
     void isAVR;
-
-    const ccacheC   = 'arm-none-eabi-gcc';
-    const ccacheCpp = 'arm-none-eabi-g++';
-    const ccacheProps = useCcache ? [
-        '--build-property', `compiler.c.cmd=ccache ${ccacheC}`,
-        '--build-property', `compiler.cpp.cmd=ccache ${ccacheCpp}`,
-    ] : [];
-
-    // NOTE: arduino-cli's own core cache lives under ~/.arduino15 + the
-    // per-workspace build dir; no separate COMPILE_CACHE_DIR is needed.
+    // ccache: resolved per-FQBN inside the exec closure below (needs the
+    // workspace sketchDir for `arduino-cli compile --show-properties`).
+    // src/compiler/ccacheResolver.js builds a symlink farm mirroring the real
+    // toolchain bin (drivers -> ccache, rest -> real files) and overrides
+    // compiler.path to it, with CCACHE_PATH=<real bin> so ccache finds the
+    // real compiler by argv0. Covers AVR/RP2040/ESP32(xtensa+riscv)/STM32
+    // generically (tool names come from --show-properties expansion, not a
+    // hardcoded table). ANY resolution failure = today's exact argv (no-op).
+    // In Docker the image's own bin symlink farm is detected and used as-is.
 
     // Ask arduino-cli for a linker map alongside the firmware so `map`
     // is available when the frontend requests it. Harmless when unrequested:
@@ -689,7 +690,6 @@ export const compileArduinoCode = async (req, res) => {
     const compileJobs = String(Math.max(2, Math.min(8, Number(process.env.COMPILE_JOBS || os.cpus().length || 2))));
 
       try {
-      fs.mkdirSync(ARDUINO_CORE_CACHE_DIR, { recursive: true });
       const tQueueStart = Date.now();
       await enqueueCompile(getCost(board?.costTarget || 'uno', 'compile'), () => withWorkspaceLock(workspaceScopeHash, () => new Promise((resolve) => {
           const tQueueMs = Date.now() - tQueueStart;
@@ -730,13 +730,22 @@ export const compileArduinoCode = async (req, res) => {
           const buildDirFilesBefore = fs.existsSync(buildDir) ? fs.readdirSync(buildDir).length : 0;
           const ccacheDir = process.env.CCACHE_DIR || '/app/data/ccache';
           const ccacheBefore = readCcacheStats(ccacheDir);
+          // Per-FQBN ccache plan (cached). pico-sdk builder never reaches
+          // cliArgs; resolver is only consulted for arduino-cli compiles.
+          const ccachePlan = normalizedBuilder === 'pico-sdk'
+              ? { active: false, mode: 'none', reason: 'pico-sdk builder', props: [], env: {}, realBin: null, toolNames: [] }
+              : resolveCcacheForCompile({
+                  fqbn: targetFqbn,
+                  sketchDir,
+                  arduinoCliPath: ARDUINO_CLI_PATH,
+                  log: (...a) => console.log(...a),
+              });
           const cliArgs = [
               'compile',
               '--fqbn', targetFqbn,
               '--build-path', buildDir,
-              '--build-cache-path', ARDUINO_CORE_CACHE_DIR,
               '--jobs', compileJobs,
-              ...ccacheProps,
+              ...ccachePlan.props,
               ...mapFlag,
               ...libraryFlags,
               sketchDir,
@@ -745,8 +754,22 @@ export const compileArduinoCode = async (req, res) => {
           const onCompileDone = (error, stdout, stderr) => {
         const tExecMs = Date.now() - tExecStart;
         const ccacheAfter = readCcacheStats(ccacheDir);
-        const coreCacheFiles = (() => {
-            try { return fs.existsSync(ARDUINO_CORE_CACHE_DIR) ? fs.readdirSync(ARDUINO_CORE_CACHE_DIR).length : 0; } catch { return -1; }
+        // Honest reuse signal: object/archive files in the persistent
+        // workspace build dir (what arduino-cli actually reuses incrementally).
+        // (The old coreCacheFiles counted a --build-cache-path dir that
+        // arduino-cli 1.5.1 never writes to — always 0.)
+        const buildDirObjectFiles = (() => {
+            let count = 0;
+            const walk = (d) => {
+                let entries;
+                try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+                for (const e of entries) {
+                    if (e.isDirectory()) walk(path.join(d, e.name));
+                    else if (e.name.endsWith('.o') || e.name.endsWith('.a')) count++;
+                }
+            };
+            if (fs.existsSync(buildDir)) walk(buildDir);
+            return count;
         })();
         const buildDirFilesAfter = (() => {
             try { return fs.existsSync(buildDir) ? fs.readdirSync(buildDir).length : 0; } catch { return -1; }
@@ -761,12 +784,17 @@ export const compileArduinoCode = async (req, res) => {
             totalMs: Date.now() - tCompileStart,
             buildDirFilesBefore,
             buildDirFilesAfter,
-            coreCacheFiles,
-            coreCacheDir: ARDUINO_CORE_CACHE_DIR,
+            buildDirObjectFiles,
+            sharedFqbnBuildDir,
             jobs: Number(compileJobs),
             cpus: os.cpus().length,
             ccache: {
                 dir: ccacheDir,
+                active: ccachePlan.active,
+                mode: ccachePlan.mode,
+                reason: ccachePlan.reason,
+                toolchainBin: ccachePlan.realBin,
+                tools: ccachePlan.toolNames,
                 available: ccacheAfter.available,
                 hitsDelta: (ccacheAfter.hits != null && ccacheBefore.hits != null) ? (ccacheAfter.hits - ccacheBefore.hits) : null,
                 missesDelta: (ccacheAfter.misses != null && ccacheBefore.misses != null) ? (ccacheAfter.misses - ccacheBefore.misses) : null,
@@ -784,7 +812,7 @@ export const compileArduinoCode = async (req, res) => {
                 pool: getResourceStatus(),
             },
         };
-        console.log(`[CompileTiming] fqbn=${targetFqbn} builder=${normalizedBuilder} libs=${tLibMs}ms queue=${tQueueMs}ms exec=${tExecMs}ms total=${timingInfo.totalMs}ms buildDirFilesBefore=${buildDirFilesBefore} coreCacheFiles=${coreCacheFiles} ccacheHits=${timingInfo.ccache.hitsDelta} ccacheMiss=${timingInfo.ccache.missesDelta} rss=${timingInfo.resources.rssMB}MB free=${timingInfo.resources.sysFreeMB}MB load=${timingInfo.resources.load1m} ok=${!error}`);
+        console.log(`[CompileTiming] fqbn=${targetFqbn} builder=${normalizedBuilder} libs=${tLibMs}ms queue=${tQueueMs}ms exec=${tExecMs}ms total=${timingInfo.totalMs}ms buildDirFilesBefore=${buildDirFilesBefore} buildDirObjects=${buildDirObjectFiles} ccacheMode=${timingInfo.ccache.mode} ccacheHits=${timingInfo.ccache.hitsDelta} ccacheMiss=${timingInfo.ccache.missesDelta} rss=${timingInfo.resources.rssMB}MB free=${timingInfo.resources.sysFreeMB}MB load=${timingInfo.resources.load1m} ok=${!error}`);
         if (error) {
             console.error('Compile error:', error || stdout);
             clearWorkspaceSources(sketchDir);
@@ -866,7 +894,15 @@ export const compileArduinoCode = async (req, res) => {
                   CCACHE_MAXSIZE: process.env.CCACHE_MAXSIZE || '2G',
                   CCACHE_NOHASHDIR: '1',
                   CCACHE_BASEDIR: COMPILE_WORKSPACE_ROOT,
-                  ...(CCACHE_REAL_PATH ? { CCACHE_PATH: CCACHE_REAL_PATH } : {}),
+                  // Real toolchain bin(s) first (farm mode), then the Docker
+                  // bin.real dirs, so ccache finds the real driver by argv0.
+                  ...(() => {
+                      const parts = [ccachePlan.realBin, ccachePlan.env?.CCACHE_PATH, CCACHE_REAL_PATH]
+                          .flatMap((v) => (v ? String(v).split(path.delimiter) : []))
+                          .filter(Boolean);
+                      const deduped = [...new Set(parts)];
+                      return deduped.length ? { CCACHE_PATH: deduped.join(path.delimiter) } : {};
+                  })(),
               },
           }, onCompileDone);
       }
