@@ -334,7 +334,21 @@ function findLibraryDir(targetName) {
     if (!clean || /[\/\\]|\.\./.test(clean)) return null;
     const underscored = clean.replace(/\s+/g, '_');
     const lower = clean.toLowerCase();
-    const roots = [PERM_DIR, CACHE_DIR, path.join(os.homedir(), 'Arduino', 'libraries'), ...coreLibraryRoots()];
+    // Exact folder-name hits in CORE roots win over the pool: the pool may
+    // hold a same-named wrong library (e.g. the NINA WiFi shield driver
+    // named 'WiFi', or the ESP8266 Preferences shim) that shadows the real
+    // core-bundled library for ESP32/RP2040 sketches. Pool entries still
+    // win on library.properties-name matches (checked after core exact).
+    const coreRoots = coreLibraryRoots();
+    for (const root of coreRoots) {
+        for (const candidate of [clean, underscored]) {
+            const p = path.join(root, candidate);
+            try {
+                if (fs.statSync(p).isDirectory()) return p;
+            } catch { /* keep searching */ }
+        }
+    }
+    const roots = [PERM_DIR, CACHE_DIR, path.join(os.homedir(), 'Arduino', 'libraries'), ...coreRoots];
 
     for (const root of roots) {
         if (!root || !fs.existsSync(root)) continue;
