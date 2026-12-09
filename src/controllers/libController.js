@@ -329,7 +329,7 @@ function coreLibraryRoots() {
     return roots;
 }
 
-function findLibraryDir(targetName) {
+function findLibraryDir(targetName, archHint = '') {
     const clean = String(targetName || '').trim();
     if (!clean || /[\/\\]|\.\./.test(clean)) return null;
     const underscored = clean.replace(/\s+/g, '_');
@@ -339,7 +339,22 @@ function findLibraryDir(targetName) {
     // named 'WiFi', or the ESP8266 Preferences shim) that shadows the real
     // core-bundled library for ESP32/RP2040 sketches. Pool entries still
     // win on library.properties-name matches (checked after core exact).
-    const coreRoots = coreLibraryRoots();
+    // Arch-aware ordering: coreLibraryRoots() returns every installed
+    // core (esp32, rp2040, ...); same-named core libs (WiFi!) exist in
+    // each with different APIs. Prefer roots whose package matches the
+    // caller's arch hint ('esp32' | 'rp2040' | 'avr' | 'stm32'| fqbn).
+    const hint = String(archHint || '').toLowerCase();
+    const coreRoots = coreLibraryRoots().sort((a, b) => {
+        const score = (r) => {
+            const rl = r.toLowerCase();
+            if (hint && rl.includes(`/packages/${hint}/`)) return 0;
+            if (hint.includes('esp32') && rl.includes('/esp32/')) return 0;
+            if (hint.includes('rp2040') && rl.includes('/rp2040/')) return 0;
+            if (hint.includes('rpipico') && rl.includes('/rp2040/')) return 0;
+            return 1;
+        };
+        return score(a) - score(b);
+    });
     for (const root of coreRoots) {
         for (const candidate of [clean, underscored]) {
             const p = path.join(root, candidate);
@@ -381,11 +396,11 @@ export const getLibraryZip = async (req, res) => {
         return res.status(400).json({ error: 'Valid query parameter "name" is required.' });
     }
     try {
-        let libDir = findLibraryDir(name);
+        let libDir = findLibraryDir(name, String(req.query.arch || req.query.fqbn || ''));
         if (!libDir) {
             try {
                 await fetchAndExtractLibrary(name);
-                libDir = findLibraryDir(name);
+                libDir = findLibraryDir(name, String(req.query.arch || req.query.fqbn || ''));
             } catch { /* fall through to 404 */ }
         }
         if (!libDir) {
