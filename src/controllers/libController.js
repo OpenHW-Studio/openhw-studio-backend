@@ -329,12 +329,41 @@ function coreLibraryRoots() {
     return roots;
 }
 
-function findLibraryDir(targetName) {
+function findLibraryDir(targetName, archHint = '') {
     const clean = String(targetName || '').trim();
     if (!clean || /[\/\\]|\.\./.test(clean)) return null;
     const underscored = clean.replace(/\s+/g, '_');
     const lower = clean.toLowerCase();
-    const roots = [PERM_DIR, CACHE_DIR, path.join(os.homedir(), 'Arduino', 'libraries'), ...coreLibraryRoots()];
+    // Exact folder-name hits in CORE roots win over the pool: the pool may
+    // hold a same-named wrong library (e.g. the NINA WiFi shield driver
+    // named 'WiFi', or the ESP8266 Preferences shim) that shadows the real
+    // core-bundled library for ESP32/RP2040 sketches. Pool entries still
+    // win on library.properties-name matches (checked after core exact).
+    // Arch-aware ordering: coreLibraryRoots() returns every installed
+    // core (esp32, rp2040, ...); same-named core libs (WiFi!) exist in
+    // each with different APIs. Prefer roots whose package matches the
+    // caller's arch hint ('esp32' | 'rp2040' | 'avr' | 'stm32'| fqbn).
+    const hint = String(archHint || '').toLowerCase();
+    const coreRoots = coreLibraryRoots().sort((a, b) => {
+        const score = (r) => {
+            const rl = r.toLowerCase();
+            if (hint && rl.includes(`/packages/${hint}/`)) return 0;
+            if (hint.includes('esp32') && rl.includes('/esp32/')) return 0;
+            if (hint.includes('rp2040') && rl.includes('/rp2040/')) return 0;
+            if (hint.includes('rpipico') && rl.includes('/rp2040/')) return 0;
+            return 1;
+        };
+        return score(a) - score(b);
+    });
+    for (const root of coreRoots) {
+        for (const candidate of [clean, underscored]) {
+            const p = path.join(root, candidate);
+            try {
+                if (fs.statSync(p).isDirectory()) return p;
+            } catch { /* keep searching */ }
+        }
+    }
+    const roots = [PERM_DIR, CACHE_DIR, path.join(os.homedir(), 'Arduino', 'libraries'), ...coreRoots];
 
     for (const root of roots) {
         if (!root || !fs.existsSync(root)) continue;
@@ -367,11 +396,11 @@ export const getLibraryZip = async (req, res) => {
         return res.status(400).json({ error: 'Valid query parameter "name" is required.' });
     }
     try {
-        let libDir = findLibraryDir(name);
+        let libDir = findLibraryDir(name, String(req.query.arch || req.query.fqbn || ''));
         if (!libDir) {
             try {
                 await fetchAndExtractLibrary(name);
-                libDir = findLibraryDir(name);
+                libDir = findLibraryDir(name, String(req.query.arch || req.query.fqbn || ''));
             } catch { /* fall through to 404 */ }
         }
         if (!libDir) {
@@ -440,7 +469,10 @@ function collectLibraryHeaders(libDir) {
 }
 
 function buildLibraryIndex() {
-    const roots = [PERM_DIR, CACHE_DIR, path.join(os.homedir(), 'Arduino', 'libraries')];
+    // Core-bundled libraries too (see coreLibraryRoots): without them the
+    // browser autofill cannot map HTTPClient.h/BLEDevice.h/... to a library
+    // name, so their ZIPs are never fetched and compiles die 'file not found'.
+    const roots = [PERM_DIR, CACHE_DIR, path.join(os.homedir(), 'Arduino', 'libraries'), ...coreLibraryRoots()];
     const headers = {};
     const headerScores = {};
     const libraries = {};
@@ -455,8 +487,13 @@ function buildLibraryIndex() {
             try { if (!fs.statSync(full).isDirectory()) continue; } catch { continue; }
             const meta = parseLibProperties(path.join(full, 'library.properties'), entry);
             const key = meta.name.toLowerCase();
-            if (!libraries[key]) {
-                libraries[key] = { name: meta.name, version: meta.version, depends: meta.depends };
+            // Core-bundled entries win name collisions (HttpClient pool lib
+            // vs ESP32 core HTTPClient): roots loop pool-first, so only set
+            // from a core root when the existing entry came from the pool —
+            // track origin by preferring core roots scanned later.
+            const fromCore = coreLibraryRoots().includes(root);
+            if (!libraries[key] || (fromCore && libraries[key].__pool)) {
+                libraries[key] = { name: meta.name, version: meta.version, depends: meta.depends, ...(fromCore ? {} : { __pool: true }) };
             }
             const foundHeaders = meta.includes.length ? meta.includes : collectLibraryHeaders(full);
             const normLib = meta.name.replace(/[\s_-]+/g, '').toLowerCase();
@@ -481,7 +518,13 @@ export const getLibraryIndex = (req, res) => {
             _libIndexBuiltAt = now;
         }
         res.setHeader('Cache-Control', 'public, max-age=300');
-        return res.json(_libIndexCache);
+        const { headers, libraries } = _libIndexCache;
+        const cleanLibs = {};
+        for (const [k, v] of Object.entries(libraries)) {
+            const { __pool, ...rest } = v;
+            cleanLibs[k] = rest;
+        }
+        return res.json({ headers, libraries: cleanLibs });
     } catch (error) {
         console.error('[LibraryIndex] Failed to build library index:', error);
         return res.status(500).json({ error: 'Failed to build library index: ' + error.message });

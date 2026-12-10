@@ -43,6 +43,16 @@ const BOARD_DEFINITIONS = Object.freeze([
         costTarget: 'uno',
     },
     {
+        id: 'leonardo',
+        label: 'Arduino Leonardo',
+        // ATmega32U4 (USB CDC) — same arduino:avr core, already installed.
+        fqbnMatchers: ['arduino:avr:leonardo'],
+        defaultBuilder: 'arduino-cli',
+        supportedArtifacts: Object.freeze(['hex', 'elf', 'map']),
+        defaultArtifacts: Object.freeze(['hex', 'elf']),
+        costTarget: 'uno',
+    },
+    {
         id: 'mega',
         label: 'Arduino Mega 2560',
         // Same arduino:avr core as Uno (already installed); ATmega2560

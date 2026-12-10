@@ -33,15 +33,21 @@
         "Adafruit PN532 Library",
         "Adafruit SSD1306@2.5.18",
         "Arduino Modbus",
+        "ArduinoBLE",
         "ArduinoBLE@2.1.1",
         "FastLED",
         "HTTPClient",
+        "Keyboard",
         "Keypad",
         "MFRC522",
+        "Preferences",
         "RF24",
+        "SD",
         "Sensirion SHT31",
         "Servo@1.1.8",
         "TimerThree",
+        "USBHID",
+        "USBSerial",
         "WiFi"
     ]
 }
