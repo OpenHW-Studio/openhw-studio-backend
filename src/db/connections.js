@@ -15,7 +15,15 @@ const connectDB = async () => {
     } else {
       console.log("Connecting to MongoDB...", "ANOD");
     }
-    await mongoose.connect(process.env.MONGO_URI);
+    await mongoose.connect(process.env.MONGO_URI, {
+      // Sized for thousands of concurrent users: default pool (100) queues
+      // auth/DB queries under load and cascades into request timeouts.
+      maxPoolSize: Number(process.env.MONGO_POOL_SIZE || 200),
+      minPoolSize: 20,
+      serverSelectionTimeoutMS: 5000,
+      socketTimeoutMS: 45000,
+      maxIdleTimeMS: 120000,
+    });
     console.log("MongoDB Connected");
   } catch (err) {
     console.error("MongoDB connection failed. Continuing without database-backed features.");

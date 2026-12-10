@@ -23,21 +23,20 @@ export const protectRoute = async (req, res, next) => {
     // browser history, and Referer headers. Bearer header or httpOnly cookie.
     const token = bearerToken || cookieToken;
     if (!token) {
-      console.log("[Auth] No token provided");
       return res.status(401).json({ message: "Unauthorized: No token provided" });
     }
     if (!process.env.JWT_SECRET) {
       console.error("[Auth] CRITICAL: JWT_SECRET is not defined in environment!");
     }
-    console.log("[Auth] Verifying token (prefix):", token.substring(0, 10) + "...");
+    // No per-request auth logging: at load-test scale, synchronous console
+    // output per request (token + decoded payload) saturates the event loop
+    // and the container log driver. Log only failures.
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    console.log("[Auth] Decoded token:", decoded);
     if (mongoose.connection.readyState !== 1) {
       return res.status(503).json({ message: "Database connecting, please retry." });
     }
     const user = await User.findById(decoded.id).select("-password");
     if (!user) {
-      console.log("[Auth] User not found for ID:", decoded.id);
       return res.status(401).json({ message: "Unauthorized: User not found" });
     }
 

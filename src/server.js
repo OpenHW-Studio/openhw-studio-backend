@@ -210,7 +210,7 @@ app.use(createInMemoryRateLimiter({
         if (full === prefix || full.startsWith(`${prefix}/`) || full.startsWith(`${prefix}?`)) return AUTH_RATE_LIMIT;
       }
     }
-    return 300;
+    return Math.max(60, Number(process.env.API_RATE_LIMIT_PER_MIN || 1200));
   },
   keyResolver: (req) => `${req.ip}:${req.path}`,
 }));
@@ -241,7 +241,11 @@ if (isCompilerRole()) {
   // PORT is defined at startup
   const server = http.createServer(app);
   server.requestTimeout = 300000;
-  server.listen(PORT, () => {
+  server.keepAliveTimeout = 61000;
+  server.headersTimeout = 66000;
+  // backlog 4096: default (511) drops/refuses bursts of simultaneous connects
+  // (e.g. 4000-user load tests) before the app can accept them.
+  server.listen({ port: PORT, backlog: 4096 }, () => {
     console.log(`OpenHW Studio Compiler Worker running on port ${PORT}`);
   });
 } else {
@@ -309,9 +313,13 @@ app.use('/api/assets/classroom', express.static(classroomAssetsDir, {
 // PORT is defined at startup
 const server = http.createServer(app);
 server.requestTimeout = 300000;
+server.keepAliveTimeout = 61000;
+server.headersTimeout = 66000;
 await registerLiveSimulationWebSocket(server);
 
-server.listen(PORT, async () => {
+// backlog 4096: default (511) drops/refuses bursts of simultaneous connects
+// (e.g. 4000-user load tests) before the app can accept them.
+server.listen({ port: PORT, backlog: 4096 }, async () => {
   console.log(`OpenHW Studio Backend running on port ${PORT}`);
 
   // Account purge worker — runs daily to permanently wipe expired accounts

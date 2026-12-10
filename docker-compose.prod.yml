@@ -14,23 +14,25 @@ x-logging: &default-logging
     max-file: "3"
 
 services:
-  # ── 4 CPU / 16 GB host budget (OS takes ~2 GB off the top) ──────────────
-  #   OS reserve ......... ~2.0 GB (not a container — just leave it free)
-  #   mongodb ............  1.0 CPU / 2 GB  (hard cap per user request)
-  #   backend (main) .....  0.5 CPU / 2 GB  (API/proxy only, no toolchain)
-  #   compiler-worker ....  2.0 CPU / 8 GB  (the heavy lifter: arduino-cli)
-  #   network-gateway .... 0.25 CPU / 512 MB
-  #   frontend (nginx) ... 0.25 CPU / 512 MB
-  #   health-agent .......  no CPU cap / 512 MB (tiny python watchdog)
+  # ── 8 CPU / 16 GB host budget (sized for ~4000 concurrent users; see SCALING.md).
+  #    Single backend process by design: live-simulation sessions are in-memory,
+  #    so replicas would split them — scale is vertical (CPU/RAM/backlog/pools)
+  #    + nginx keepalive + fail-fast compiles.
+  #   OS + docker overhead .. ~2 GB (leave free) + swap safety net (SCALING.md)
+  #   mongodb ............  1.5 CPU / 3 GB  (1 GB WiredTiger cache, pool 200)
+  #   backend ............  2.0 CPU / 2 GB  (single process, backlog 4096)
+  #   compiler-worker ....  3.0 CPU / 6 GB  (bounded parallel compiles, pool 5120MB)
+  #   network-gateway ....  0.5 CPU / 512 MB
+  #   frontend (nginx) ...  0.75 CPU / 512 MB (worker_connections 8192)
+  #   health-agent .......  0.25 CPU / 512 MB
   #   ─────────────────────────────────────────────────────────────
-  #   CPU limits total .  4.0  |  RAM limits total ~13 GB + 2 GB OS = ~15 GB
-  #   (~1 GB headroom left for docker overhead / spikes)
+  #   CPU caps total 8.0   |  RAM caps total 12.5 GB + ~2 GB OS/docker < 16 GB
   mongodb:
     image: mongo:6.0
     container_name: openhw-mongodb
     restart: always
     logging: *default-logging
-    command: ["--wiredTigerCacheSizeGB", "0.75"]
+    command: ["--wiredTigerCacheSizeGB", "1"]
     ports:
       # SECURITY: Mongo runs WITHOUT auth in this stack, so it must never be
       # reachable from the LAN/WAN. Bind loopback only (host-side tooling can
@@ -38,16 +40,20 @@ services:
       - "127.0.0.1:27017:27017"
     volumes:
       - mongodb_data:/data/db
-    cpus: '1.0'
-    mem_limit: 2G
+    cpus: '1.5'
+    mem_limit: 3G
     mem_reservation: 1G
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
     deploy:
       resources:
         limits:
-          cpus: '1.0'
-          memory: 2G
+          cpus: '1.5'
+          memory: 3G
         reservations:
-          cpus: '0.5'
+          cpus: '0.75'
           memory: 1G
     healthcheck:
       test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
@@ -65,6 +71,9 @@ services:
         condition: service_healthy
     environment:
       - PORT=5000
+      - NODE_OPTIONS=--max-old-space-size=1536
+      - MONGO_POOL_SIZE=${MONGO_POOL_SIZE:-200}
+      - API_RATE_LIMIT_PER_MIN=${API_RATE_LIMIT_PER_MIN:-1200}
       - MONGO_URI=mongodb://mongodb:27017/openhw-studio-production
       - JWT_SECRET=${JWT_SECRET}
       - SESSION_SECRET=${SESSION_SECRET}
@@ -89,16 +98,20 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     tmpfs:
       - /app/temp:size=512M
-    cpus: '0.5'
+    cpus: '2.0'
     mem_limit: 2G
     mem_reservation: 1G
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: '2.0'
           memory: 2G
         reservations:
-          cpus: '0.25'
+          cpus: '0.75'
           memory: 1G
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5000/api/lib-list"]
@@ -124,21 +137,26 @@ services:
       - RESULT_CACHE_TARGET_MB=${RESULT_CACHE_TARGET_MB:-400}
       # Guest compile abuse guard: per-IP POSTs/min to /api/compile.
       - COMPILE_RATE_LIMIT_PER_MIN=${COMPILE_RATE_LIMIT_PER_MIN:-20}
+      - COMPILE_POOL_MB=${COMPILE_POOL_MB:-5120}
     volumes:
       - ./persistent-data/data:/app/data
     tmpfs:
       - /app/temp:size=2G
-    cpus: '2.0'
-    mem_limit: 8G
-    mem_reservation: 4G
+    cpus: '3.0'
+    mem_limit: 6G
+    mem_reservation: 3G
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
     deploy:
       resources:
         limits:
-          cpus: '2.0'
-          memory: 8G
+          cpus: '3.0'
+          memory: 6G
         reservations:
-          cpus: '1.0'
-          memory: 4G
+          cpus: '1.5'
+          memory: 3G
 
   network-gateway:
     image: ${DOCKER_USERNAME}/openhw-network-gateway:${BACKEND_TAG:-develop}
@@ -152,13 +170,17 @@ services:
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS}
     ports:
       - "5099:5099"
-    cpus: '0.25'
+    cpus: '0.5'
     mem_limit: 512M
     mem_reservation: 128M
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
     deploy:
       resources:
         limits:
-          cpus: '0.25'
+          cpus: '0.5'
           memory: 512M
         reservations:
           memory: 128M
@@ -173,16 +195,20 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-    cpus: '0.25'
+    cpus: '0.75'
     mem_limit: 512M
-    mem_reservation: 128M
+    mem_reservation: 256M
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
     deploy:
       resources:
         limits:
-          cpus: '0.25'
+          cpus: '0.75'
           memory: 512M
         reservations:
-          memory: 128M
+          memory: 256M
 
   health-agent:
     image: ${DOCKER_USERNAME}/openhw-health-agent:${HEALTH_AGENT_TAG:-develop}
@@ -198,11 +224,13 @@ services:
       - /proc:/proc:ro
       - /:/host_root:ro
       - ./persistent-data/data:/app/data
+    cpus: '0.25'
     mem_limit: 512M
     mem_reservation: 128M
     deploy:
       resources:
         limits:
+          cpus: '0.25'
           memory: 512M
         reservations:
           memory: 128M
