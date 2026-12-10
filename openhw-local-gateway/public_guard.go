@@ -60,7 +60,21 @@ func envInt(name string, def int) int {
 // ALLOWED_ORIGINS / FRONTEND_URL (or same-host when neither is set).
 func checkPublicOrigin(r *http.Request) bool {
 	if !isPublicMode() {
-		return true
+		// Local mode binds loopback, but a browser WebSocket is not
+		// subject to CORS: any website could dial the gateway and inject
+		// frames into a room (or, in bridge mode, toward the host LAN).
+		// Require an absent Origin (non-browser local client) or a
+		// loopback Origin (the local simulator/dev pages).
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin == "" {
+			return true
+		}
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" {
+			return false
+		}
+		host := u.Hostname()
+		return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "::1"
 	}
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {

@@ -32,7 +32,10 @@ services:
     logging: *default-logging
     command: ["--wiredTigerCacheSizeGB", "0.75"]
     ports:
-      - "27017:27017"
+      # SECURITY: Mongo runs WITHOUT auth in this stack, so it must never be
+      # reachable from the LAN/WAN. Bind loopback only (host-side tooling can
+      # still reach it; containers use the internal network name regardless).
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongodb_data:/data/db
     cpus: '1.0'

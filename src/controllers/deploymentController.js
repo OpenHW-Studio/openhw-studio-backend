@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { timingSafeEqual } from 'node:crypto';
 
 // GitHub API configuration
 const GITHUB_TOKEN = process.env.GITHUB_ADMIN_TOKEN;
@@ -201,10 +202,21 @@ let deploymentNotifications = [];
  */
 export const notifyChange = (req, res) => {
     const { repo, prTitle, prDescription, filesChanged, secret } = req.body;
-    
-    // Basic validation to prevent spamming the dashboard
-    if (WEBHOOK_SECRET && secret !== WEBHOOK_SECRET) {
-        return res.status(401).json({ error: 'Invalid webhook secret.' });
+
+    // SECURITY: fail CLOSED. Previously the secret check was skipped
+    // entirely when DEPLOY_WEBHOOK_SECRET was unset, leaving this
+    // unauthenticated route open to dashboard spoofing + unbounded
+    // in-memory notification growth in any deploy that forgot the env var.
+    if (!WEBHOOK_SECRET) {
+        if (process.env.NODE_ENV === 'production') {
+            return res.status(503).json({ error: 'Webhook secret is not configured on the server.' });
+        }
+    } else {
+        const provided = Buffer.from(String(secret || ''));
+        const expected = Buffer.from(WEBHOOK_SECRET);
+        if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+            return res.status(401).json({ error: 'Invalid webhook secret.' });
+        }
     }
 
     if (!repo || !ALLOWED_REPOS.includes(repo)) {
@@ -221,6 +233,11 @@ export const notifyChange = (req, res) => {
     };
 
     deploymentNotifications.push(newNotification);
+    // SECURITY: bound the in-memory list (oldest dropped) so repeated
+    // webhook calls cannot grow server memory without limit.
+    if (deploymentNotifications.length > 200) {
+        deploymentNotifications = deploymentNotifications.slice(-200);
+    }
     res.json({ success: true, message: 'Notification received.' });
 };
 

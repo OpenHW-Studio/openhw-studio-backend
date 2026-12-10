@@ -35,9 +35,22 @@ const storage = multer.diskStorage({
     cb(null, destinationDir);
   },
   filename: (req, file, cb) => {
-    const extension = path.extname(file.originalname || "").toLowerCase();
-    const baseName = path.basename(file.originalname || "upload", extension);
-    const safeBaseName = sanitizeSegment(baseName, "upload");
+    // SECURITY: derive the stored extension from the (allowlisted) MIME
+    // type, never from the client-supplied filename. Otherwise an
+    // authenticated user could upload "x.html" with a forged image/png
+    // mimetype and have it stored + served back as text/html (stored XSS
+    // on this origin via the /api/assets/classroom static mount).
+    const MIME_TO_EXT = {
+      "application/pdf": ".pdf",
+      "image/jpeg": ".jpg",
+      "image/png": ".png",
+      "image/webp": ".webp",
+      "image/gif": ".gif",
+      "image/svg+xml": ".svg",
+    };
+    const extension = MIME_TO_EXT[file.mimetype] || ".bin";
+    const baseName = path.basename(file.originalname || "upload");
+    const safeBaseName = sanitizeSegment(baseName.replace(/\.[^.]*$/, ""), "upload");
     cb(null, `${Date.now()}-${safeBaseName}${extension}`);
   },
 });
