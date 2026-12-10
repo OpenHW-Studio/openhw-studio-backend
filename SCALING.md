@@ -27,8 +27,8 @@ OS + Docker + page cache.
 | Service | CPU cap (res.) | RAM cap (res.) | Why this size |
 |---|---|---|---|
 | mongodb | 1.5 (0.75) | 3 GB (1 GB) | Auth/session queries for 4000 users; 1 GB WiredTiger cache; pool raised to 200 on the client |
-| backend | 3.0 (1.0) | 3 GB (1.5 GB) | Single Node process (see "Why one backend process" below). Extra CPU headroom feeds libuv threads (crypto/fs/DNS) + GC; heap capped at 2 GB (`NODE_OPTIONS`) inside the 3 GB container |
-| compiler-worker | 2.0 (1.0) | 5 GB (3 GB) | `arduino-cli` bursts are RAM-hungry; compile pool points = 4096 MB (`COMPILE_POOL_MB`) ⇒ ~2–3 concurrent compiles, excess fails fast with 503 (never queued) |
+| backend | 2.0 (0.75) | 2 GB (1 GB) | Single Node process (see "Why one backend process" below). Libuv threads (crypto/fs/DNS) + GC share the 2 cores with the event loop; heap capped at 1536 MB (`NODE_OPTIONS`) inside the 2 GB container |
+| compiler-worker | 3.0 (1.5) | 6 GB (3 GB) | `arduino-cli` bursts are RAM-hungry; compile pool points = 5120 MB (`COMPILE_POOL_MB`) ⇒ ~3–4 concurrent compiles, excess fails fast with 503 (never queued) |
 | network-gateway | 0.5 (0.25) | 512 MB (128 MB) | Boards-per-gateway is far below user count |
 | frontend (nginx) | 0.75 (0.5) | 512 MB (256 MB) | Serves static itself; `worker_connections 8192`, gzip, proxying |
 | health-agent | 0.25 (—) | 512 MB (128 MB) | Watchdog only |

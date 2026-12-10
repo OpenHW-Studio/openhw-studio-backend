@@ -20,8 +20,8 @@ services:
   #    + nginx keepalive + fail-fast compiles.
   #   OS + docker overhead .. ~2 GB (leave free) + swap safety net (SCALING.md)
   #   mongodb ............  1.5 CPU / 3 GB  (1 GB WiredTiger cache, pool 200)
-  #   backend ............  3.0 CPU / 3 GB  (single process, backlog 4096)
-  #   compiler-worker ....  2.0 CPU / 5 GB  (bounded parallel compiles, pool 4096MB)
+  #   backend ............  2.0 CPU / 2 GB  (single process, backlog 4096)
+  #   compiler-worker ....  3.0 CPU / 6 GB  (bounded parallel compiles, pool 5120MB)
   #   network-gateway ....  0.5 CPU / 512 MB
   #   frontend (nginx) ...  0.75 CPU / 512 MB (worker_connections 8192)
   #   health-agent .......  0.25 CPU / 512 MB
@@ -71,7 +71,7 @@ services:
         condition: service_healthy
     environment:
       - PORT=5000
-      - NODE_OPTIONS=--max-old-space-size=2048
+      - NODE_OPTIONS=--max-old-space-size=1536
       - MONGO_POOL_SIZE=${MONGO_POOL_SIZE:-200}
       - API_RATE_LIMIT_PER_MIN=${API_RATE_LIMIT_PER_MIN:-1200}
       - MONGO_URI=mongodb://mongodb:27017/openhw-studio-production
@@ -98,9 +98,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     tmpfs:
       - /app/temp:size=512M
-    cpus: '3.0'
-    mem_limit: 3G
-    mem_reservation: 1536M
+    cpus: '2.0'
+    mem_limit: 2G
+    mem_reservation: 1G
     ulimits:
       nofile:
         soft: 65535
@@ -108,11 +108,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '3.0'
-          memory: 3G
+          cpus: '2.0'
+          memory: 2G
         reservations:
-          cpus: '1.0'
-          memory: 1536M
+          cpus: '0.75'
+          memory: 1G
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5000/api/lib-list"]
       interval: 15s
@@ -137,13 +137,13 @@ services:
       - RESULT_CACHE_TARGET_MB=${RESULT_CACHE_TARGET_MB:-400}
       # Guest compile abuse guard: per-IP POSTs/min to /api/compile.
       - COMPILE_RATE_LIMIT_PER_MIN=${COMPILE_RATE_LIMIT_PER_MIN:-20}
-      - COMPILE_POOL_MB=${COMPILE_POOL_MB:-4096}
+      - COMPILE_POOL_MB=${COMPILE_POOL_MB:-5120}
     volumes:
       - ./persistent-data/data:/app/data
     tmpfs:
       - /app/temp:size=2G
-    cpus: '2.0'
-    mem_limit: 5G
+    cpus: '3.0'
+    mem_limit: 6G
     mem_reservation: 3G
     ulimits:
       nofile:
@@ -152,10 +152,10 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '2.0'
-          memory: 5G
+          cpus: '3.0'
+          memory: 6G
         reservations:
-          cpus: '1.0'
+          cpus: '1.5'
           memory: 3G
 
   network-gateway:
