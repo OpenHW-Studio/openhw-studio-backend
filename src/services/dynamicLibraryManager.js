@@ -20,6 +20,7 @@
 
 import fs   from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import AdmZip from 'adm-zip';
 import { execFile } from 'child_process';
@@ -126,6 +127,62 @@ export function syncLibrariesIndexFile() {
     }
 }
 
+// ─── Safe zip extraction ──────────────────────────────────────────────────────
+// Defense in depth on top of AdmZip (0.5.17 already strips `../`/absolute
+// prefixes on extractAllTo — verified empirically): enforce containment
+// ourselves, reject symlink entries, and cap entry count + total
+// uncompressed size so a hostile/corrupt archive (e.g. a compromised CDN
+// object for a whitelisted library name) cannot zip-bomb or escape the
+// library pool into the backend/compiler filesystem.
+const MAX_DOWNLOAD_BYTES = parseMb(process.env.LIB_DOWNLOAD_MAX_MB, 100) * 1024 * 1024;
+const MAX_EXTRACT_TOTAL_BYTES = parseMb(process.env.LIB_EXTRACT_MAX_MB, 512) * 1024 * 1024;
+const MAX_EXTRACT_ENTRIES = 10000;
+
+function extractZipSafely(zip, targetDir) {
+    const root = path.resolve(targetDir);
+    const entries = zip.getEntries();
+    if (entries.length > MAX_EXTRACT_ENTRIES) {
+        throw new Error(`Library zip has too many entries (${entries.length} > ${MAX_EXTRACT_ENTRIES}).`);
+    }
+    let totalBytes = 0;
+    for (const entry of entries) {
+        const dest = path.resolve(root, entry.entryName);
+        if (dest !== root && !dest.startsWith(`${root}${path.sep}`)) {
+            throw new Error(`Refusing zip entry escaping target directory: ${entry.entryName}`);
+        }
+        // Unix symlink entries (mode type 0o120000 in the high attr bits).
+        const unixMode = (entry.attr >>> 16) & 0xffff;
+        if ((unixMode & 0o170000) === 0o120000) {
+            throw new Error(`Refusing symlinked zip entry: ${entry.entryName}`);
+        }
+        totalBytes += Number(entry.header?.size || 0);
+        if (totalBytes > MAX_EXTRACT_TOTAL_BYTES) {
+            throw new Error(`Library zip uncompressed size exceeds cap (${MAX_EXTRACT_TOTAL_BYTES} bytes).`);
+        }
+        if (entry.isDirectory) {
+            fs.mkdirSync(dest, { recursive: true });
+            continue;
+        }
+        const data = entry.getData();
+        if (data.length > MAX_EXTRACT_TOTAL_BYTES) {
+            throw new Error(`Library zip entry too large: ${entry.entryName}`);
+        }
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, data);
+    }
+}
+
+function assertSafeLibraryName(libraryName, version) {
+    if (typeof libraryName !== 'string' || !libraryName.trim()
+        || /[/\\\0]/.test(libraryName)
+        || libraryName === '.' || libraryName === '..') {
+        throw new Error(`Invalid library name: ${String(libraryName).slice(0, 64)}`);
+    }
+    if (version != null && !/^[\w.+-]+$/.test(String(version))) {
+        throw new Error(`Invalid library version: ${String(version).slice(0, 64)}`);
+    }
+}
+
 // ─── Core fetch + extract ─────────────────────────────────────────────────────
 
 /**
@@ -136,12 +193,17 @@ export function syncLibrariesIndexFile() {
  * @param {string|null} version      - Specific version string, or null for latest.
  */
 export async function fetchAndExtractLibrary(libraryName, targetDir = CACHE_DIR, version = null) {
+    // Central path-safety gate for every caller (compile libraries_txt,
+    // public /api/lib-zip, admin install, permanent sync): the name is
+    // later used in path.join() targets and a rename destination.
+    assertSafeLibraryName(libraryName, version);
     fs.mkdirSync(targetDir, { recursive: true });
 
     const searchTarget = version ? `${libraryName}@${version}` : libraryName;
     console.log(`[LibrarySync] Resolving download URL for ${searchTarget}...`);
 
     let downloadUrl = null;
+    let expectedChecksum = null;
 
     // A. Fast local resolution
     try {
@@ -149,9 +211,11 @@ export async function fetchAndExtractLibrary(libraryName, targetDir = CACHE_DIR,
         if (libInfo) {
             if (version && libInfo.releases?.[version]?.resources?.url) {
                 downloadUrl = libInfo.releases[version].resources.url;
+                expectedChecksum = libInfo.releases[version].resources.checksum || null;
                 console.log(`[LibrarySync] [FAST] Resolved ${searchTarget} from local index cache.`);
             } else if (libInfo.latest?.resources?.url) {
                 downloadUrl = libInfo.latest.resources.url;
+                expectedChecksum = libInfo.latest.resources.checksum || null;
                 console.log(`[LibrarySync] [FAST] Resolved latest version for ${libraryName} from local index cache.`);
                 if (version) {
                     console.warn(`[LibrarySync] [FAST] Requested version ${version} not found in cache - falling back to latest`);
@@ -178,9 +242,11 @@ export async function fetchAndExtractLibrary(libraryName, targetDir = CACHE_DIR,
 
         if (version && libInfo.releases?.[version]?.resources?.url) {
             downloadUrl = libInfo.releases[version].resources.url;
+            expectedChecksum = libInfo.releases[version].resources.checksum || null;
             console.log(`[LibrarySync] Using specific version ${version} for ${libraryName} (CLI resolved)`);
         } else if (libInfo.latest?.resources?.url) {
             downloadUrl = libInfo.latest.resources.url;
+            expectedChecksum = libInfo.latest?.resources?.checksum || expectedChecksum;
             if (version) {
                 console.warn(`[LibrarySync] Version ${version} not found for ${libraryName} — falling back to latest (CLI resolved)`);
             }
@@ -194,12 +260,30 @@ export async function fetchAndExtractLibrary(libraryName, targetDir = CACHE_DIR,
     console.log(`[LibrarySync] Downloading from: ${downloadUrl}`);
     const response = await fetch(downloadUrl);
     if (!response.ok) throw new Error(`Download failed: ${response.statusText}`);
+    const declaredLength = Number(response.headers?.get?.('content-length') || 0);
+    if (declaredLength > MAX_DOWNLOAD_BYTES) {
+        throw new Error(`Library download too large (${declaredLength} > ${MAX_DOWNLOAD_BYTES} bytes).`);
+    }
 
     const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length > MAX_DOWNLOAD_BYTES) {
+        throw new Error(`Library download too large (${buffer.length} > ${MAX_DOWNLOAD_BYTES} bytes).`);
+    }
+    // Integrity: verify against the index checksum ("SHA-256:<hex>") when
+    // the index provides one, so a tampered CDN object is rejected.
+    if (expectedChecksum) {
+        const hex = String(expectedChecksum).split(':').pop().trim().toLowerCase();
+        if (/^[a-f0-9]{64}$/.test(hex)) {
+            const actual = crypto.createHash('sha256').update(buffer).digest('hex');
+            if (actual !== hex) {
+                throw new Error(`Library checksum mismatch for ${libraryName} (expected ${hex.slice(0, 12)}…, got ${actual.slice(0, 12)}…).`);
+            }
+        }
+    }
     console.log(`[LibrarySync] Extracting ${libraryName} → ${targetDir}`);
-    
+
     const zip = new AdmZip(buffer);
-    zip.extractAllTo(targetDir, true);
+    extractZipSafely(zip, targetDir);
 
     const entries = zip.getEntries();
     if (entries.length > 0) {
@@ -207,8 +291,10 @@ export async function fetchAndExtractLibrary(libraryName, targetDir = CACHE_DIR,
         const slashIdx = firstEntryName.indexOf('/');
         if (slashIdx !== -1) {
             const rootFolderName = firstEntryName.substring(0, slashIdx);
-            // Verify all entries are under this root folder
-            const hasSingleRoot = entries.every(e => e.entryName.startsWith(rootFolderName + '/'));
+            // Verify all entries are under this root folder (and the root
+            // itself is a plain name — never '.'/'..' from a crafted zip).
+            const hasSingleRoot = rootFolderName !== '.' && rootFolderName !== '..'
+                && entries.every(e => e.entryName.startsWith(rootFolderName + '/'));
             if (hasSingleRoot && rootFolderName !== libraryName) {
                 const oldPath = path.join(targetDir, rootFolderName);
                 const newPath = path.join(targetDir, libraryName);

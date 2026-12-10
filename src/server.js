@@ -296,7 +296,16 @@ app.get('/api/avatar', async (req, res) => {
 const classroomAssetsDir = process.env.CLASSROOM_UPLOADS_DIR
   ? path.resolve(backendRoot, process.env.CLASSROOM_UPLOADS_DIR)
   : path.resolve(backendRoot, 'data/classroom');
-app.use('/api/assets/classroom', express.static(classroomAssetsDir));
+app.use('/api/assets/classroom', express.static(classroomAssetsDir, {
+  // SECURITY: user-uploaded classroom assets (incl. SVG, which can carry
+  // script) are served same-origin. Sandbox any direct navigation to them
+  // so embedded scripts cannot run in this origin; <img> embedding and
+  // downloads are unaffected.
+  setHeaders: (res) => {
+    res.setHeader('Content-Security-Policy', 'sandbox');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+  },
+}));
 // PORT is defined at startup
 const server = http.createServer(app);
 server.requestTimeout = 300000;

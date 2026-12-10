@@ -175,11 +175,23 @@ export const getCachedLibraries = (req, res) => {
     }
 };
 
+// Resolve `name` strictly inside `rootDir` (admin endpoints accept a
+// client-supplied name that ends up in rmSync targets — refuse escapes).
+function resolveWithinDir(rootDir, name) {
+    const root = path.resolve(rootDir);
+    const target = path.resolve(root, String(name || ''));
+    if (target !== root && !target.startsWith(`${root}${path.sep}`)) return null;
+    return target;
+}
+
 export const clearCache = (req, res) => {
     const { name } = req.body;
     try {
         if (name) {
-            const target = path.join(CACHE_DIR, name);
+            const target = resolveWithinDir(CACHE_DIR, name);
+            if (!target || target === path.resolve(CACHE_DIR)) {
+                return res.status(400).json({ error: 'Invalid library name.' });
+            }
             if (fs.existsSync(target)) {
                 fs.rmSync(target, { recursive: true, force: true });
             }
@@ -202,6 +214,9 @@ export const installLibrary = async (req, res) => {
     const { name } = req.body;
     if (!name) {
         return res.status(400).json({ error: 'Library name is required.' });
+    }
+    if (typeof name !== 'string' || /[/\\\0]/.test(name) || name === '.' || name === '..') {
+        return res.status(400).json({ error: 'Invalid library name.' });
     }
 
     // SECURITY: Log install attempt
@@ -266,8 +281,11 @@ export const uninstallLibrary = async (req, res) => {
             }
         }
         
-        // Remove directory
-        const libPath = path.join(PERM_DIR, name);
+        // Remove directory (contained inside the permanent pool only)
+        const libPath = resolveWithinDir(PERM_DIR, name);
+        if (!libPath || libPath === path.resolve(PERM_DIR)) {
+            return res.status(400).json({ error: 'Invalid library name.' });
+        }
         if (fs.existsSync(libPath)) {
             fs.rmSync(libPath, { recursive: true, force: true });
         }
