@@ -110,6 +110,21 @@ const BOARD_DEFINITIONS = Object.freeze([
         costTarget: 'stm32f1',
     },
     {
+        // Arduino UNO R4 (RA4M1, ArduinoCore-renesas). The .bin artifact
+        // is the raw APP image linked at 0x4000 (bootloader occupies
+        // 0x0000-0x3FFF); the frontend runner loads it at APP_BASE.
+        // Compiler image must carry arduino:renesas_uno core 1.6.0
+        // (arduino-cli core install arduino:renesas_uno) — without it
+        // compiles fail at core resolution, not in this registry.
+        id: 'uno-r4',
+        label: 'Arduino UNO R4 (Minima / WiFi)',
+        fqbnMatchers: ['renesas_uno:minima', 'renesas_uno:unor4wifi', 'arduino:renesas_uno'],
+        defaultBuilder: 'arduino-cli',
+        supportedArtifacts: Object.freeze(['bin', 'hex', 'elf', 'map']),
+        defaultArtifacts: Object.freeze(['bin', 'elf']),
+        costTarget: 'stm32f1',
+    },
+    {
         id: 'stm32f4',
         label: 'STM32F4 Discovery',
         fqbnMatchers: ['stmicroelectronics:stm32:disco', 'disco_f407vg', 'disco_f429zi', ':genf4', 'blackpill_f401', 'blackpill_f411', 'black_f407ve', 'f407', 'f401', 'f411', 'f429'],
