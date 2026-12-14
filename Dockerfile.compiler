@@ -98,5 +98,5 @@ EXPOSE 5001
 ENV PORT=5001
 ENV ROLE=compiler
 
-CMD ["sh", "-c", "if [ -d /opt/ccache ] && [ ! -f /app/data/ccache/.prewarmed_v3 ]; then mkdir -p /app/data/ccache && cp -rn /opt/ccache/. /app/data/ccache/ && touch /app/data/ccache/.prewarmed_v3; fi && exec npm start"]
+CMD ["sh", "-c", "if [ -d /opt/ccache ] && [ ! -f /app/data/ccache/.prewarmed_v3 ]; then mkdir -p /app/data/ccache && cp -rn /opt/ccache/. /app/data/ccache/ && touch /app/data/ccache/.prewarmed_v3; fi && echo \"[compiler-worker] ccache ready: $(du -sh /app/data/ccache 2>/dev/null | cut -f1) at /app/data/ccache\" && exec npm start"]
 # Trigger compiler-worker rebuild
