@@ -36,6 +36,7 @@ RUN arduino-cli config init && \
     arduino-cli core install rp2040:rp2040 && \
     arduino-cli core install esp32:esp32@3.3.10 && \
     arduino-cli core install STMicroelectronics:stm32 && \
+    arduino-cli core install arduino:renesas_uno && \
     test -f /root/.arduino15/packages/esp32/hardware/esp32/3.3.10/libraries/BLE/src/BLEDevice.h && \
     for bindir in /root/.arduino15/packages/*/tools/*/*/bin; do \
       [ -d "$bindir" ] || continue; \
@@ -55,10 +56,19 @@ RUN arduino-cli config init && \
     printf '#include <Wire.h>\n#include <SPI.h>\nvoid setup(){}\nvoid loop(){}\n' > /tmp/dummy_sketch/dummy_sketch/dummy_sketch.ino && \
     for fqbn in \
       arduino:avr:uno \
+      arduino:avr:nano \
+      arduino:avr:leonardo \
+      arduino:avr:mega \
       rp2040:rp2040:rpipico \
       rp2040:rp2040:rpipico2 \
+      arduino:renesas_uno:minima \
+      arduino:renesas_uno:unor4wifi \
       STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8 \
-      STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG; do \
+      STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F103RB \
+      STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG \
+      STMicroelectronics:stm32:GenF4:pnum=BLACKPILL_F401CC \
+      STMicroelectronics:stm32:GenF4:pnum=BLACKPILL_F411CE \
+      esp32:esp32:esp32p4; do \
       CCACHE_NOHASHDIR=1 CCACHE_BASEDIR=/app/data/compile-temp/compile-workspaces CCACHE_PATH="$CCACHE_REAL_PATH" CCACHE_DIR=/opt/ccache CCACHE_MAXSIZE=2G arduino-cli compile --fqbn "$fqbn" --build-path "/tmp/prewarm-builds/$(echo "$fqbn" | tr ':' '_')" --build-property 'compiler.c.elf.extra_flags=-Wl,-Map,{build.path}/{build.project_name}.map' /tmp/dummy_sketch/dummy_sketch || true; \
     done && \
     printf '#include <WiFi.h>\n#include <Wire.h>\n#include <SPI.h>\n#include <FS.h>\n#include <SPIFFS.h>\n#include <HTTPClient.h>\n#include <WebServer.h>\n#include <Preferences.h>\nvoid setup(){}\nvoid loop(){}\n' > /tmp/dummy_sketch/dummy_sketch/dummy_sketch.ino && \
@@ -68,6 +78,12 @@ RUN arduino-cli config init && \
       esp32:esp32:esp32c3 \
       esp32:esp32:esp32c6; do \
       CCACHE_NOHASHDIR=1 CCACHE_BASEDIR=/app/data/compile-temp/compile-workspaces CCACHE_PATH="$CCACHE_REAL_PATH" CCACHE_DIR=/opt/ccache CCACHE_MAXSIZE=2G arduino-cli compile --fqbn "$fqbn" --build-path "/tmp/prewarm-builds/$(echo "$fqbn" | tr ':' '_')" --build-property 'compiler.c.elf.extra_flags=-Wl,-Map,{build.path}/{build.project_name}.map' /tmp/dummy_sketch/dummy_sketch; \
+    done && \
+    for fqbn in \
+      esp32:esp32:esp32c5 \
+      esp32:esp32:esp32s2 \
+      esp32:esp32:esp32h2; do \
+      CCACHE_NOHASHDIR=1 CCACHE_BASEDIR=/app/data/compile-temp/compile-workspaces CCACHE_PATH="$CCACHE_REAL_PATH" CCACHE_DIR=/opt/ccache CCACHE_MAXSIZE=2G arduino-cli compile --fqbn "$fqbn" --build-path "/tmp/prewarm-builds/$(echo "$fqbn" | tr ':' '_')" --build-property 'compiler.c.elf.extra_flags=-Wl,-Map,{build.path}/{build.project_name}.map' /tmp/dummy_sketch/dummy_sketch || true; \
     done && \
     rm -rf /tmp/dummy_sketch && \
     rm -rf /root/.arduino15/staging/*
