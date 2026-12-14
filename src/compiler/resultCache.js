@@ -22,7 +22,11 @@ import { pruneUniversalCachePool } from '../services/compileCachePruner.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const TEMP_DIR = path.resolve(__dirname, '../../temp');
+// Must match TEMP_DIR in compileController.js — COMPILE_TEMP_DIR points
+// both at the persistent volume in Docker (survives redeploys).
+const TEMP_DIR = process.env.COMPILE_TEMP_DIR
+    ? path.resolve(process.env.COMPILE_TEMP_DIR)
+    : path.resolve(__dirname, '../../temp');
 const RESULT_CACHE_ROOT = path.join(TEMP_DIR, 'compile-results');
 
 // L1 in-memory caps (env-configurable for Docker deploys):
