@@ -127,7 +127,13 @@ const BOARD_DEFINITIONS = Object.freeze([
     {
         id: 'stm32f4',
         label: 'STM32F4 Discovery',
-        fqbnMatchers: ['stmicroelectronics:stm32:disco', 'disco_f407vg', 'disco_f429zi', ':genf4', 'blackpill_f401', 'blackpill_f411', 'black_f407ve', 'f407', 'f401', 'f411', 'f429'],
+        // 'nucleo_144' / ':genf7' / ':genu5' are the Nucleo-144, GenF7 and
+        // GenU5 board groups from the same STM32 arduino core (mirrors the
+        // 'nucleo_64' token on the stm32f1 entry and ':genf4' here): they
+        // cover e.g. NUCLEO_F767ZI / NUCLEO_F756ZG / NUCLEO_F746ZG,
+        // GENERIC_F765IITX and GENERIC_U585AIIXQ, which carry none of the
+        // f40x/f41x/f42x pnum substrings above. Same builder + artifacts.
+        fqbnMatchers: ['stmicroelectronics:stm32:disco', 'disco_f407vg', 'disco_f429zi', ':genf4', 'blackpill_f401', 'blackpill_f411', 'black_f407ve', 'f407', 'f401', 'f411', 'f429', 'nucleo_144', ':genf7', ':genu5'],
         defaultBuilder: 'arduino-cli',
         supportedArtifacts: Object.freeze(['bin', 'hex', 'elf', 'map']),
         defaultArtifacts: Object.freeze(['bin', 'elf']),
