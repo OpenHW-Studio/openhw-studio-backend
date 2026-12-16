@@ -25,7 +25,7 @@ RUN apt-get update && apt-get install -y \
 RUN curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | sh
 ENV PATH=$PATH:/root/bin
 
-# Initialize arduino-cli and install AVR + RP2040/Pico + ESP32 + STM32 cores.
+# Initialize arduino-cli and install AVR + RP2040/Pico + ESP32 + STM32 + UNO R4 cores.
 # To add a board family later: install its core here AND register the
 # fqbn matcher in src/compiler/boardRegistry.js — nothing else changes.
 # NOTE: owner fills gaps in info/gap*.md (core URLs / FQBNs verified there).
@@ -36,6 +36,7 @@ RUN arduino-cli config init && \
     arduino-cli core install rp2040:rp2040 && \
     arduino-cli core install esp32:esp32@3.3.10 && \
     arduino-cli core install STMicroelectronics:stm32 && \
+    arduino-cli core install arduino:renesas_uno@1.6.0 && \
     test -f /root/.arduino15/packages/esp32/hardware/esp32/3.3.10/libraries/BLE/src/BLEDevice.h && \
     for bindir in /root/.arduino15/packages/*/tools/*/*/bin; do \
       [ -d "$bindir" ] || continue; \
@@ -58,6 +59,8 @@ RUN arduino-cli config init && \
       rp2040:rp2040:rpipico \
       rp2040:rp2040:rpipico2 \
       STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8 \
+      arduino:renesas_uno:minima \
+      arduino:renesas_uno:unor4wifi \
       STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG; do \
       CCACHE_NOHASHDIR=1 CCACHE_PATH="$CCACHE_REAL_PATH" CCACHE_DIR=/opt/ccache CCACHE_MAXSIZE=2G arduino-cli compile --fqbn "$fqbn" --build-cache-path /opt/arduino-core-cache --build-property 'compiler.c.elf.extra_flags=-Wl,-Map,{build.path}/{build.project_name}.map' /tmp/dummy_sketch/dummy_sketch || true; \
     done && \

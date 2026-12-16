@@ -11,6 +11,7 @@ import session from 'express-session';
 import passport from './config/passport.js';
 import authRoutes from './routes/auth.js';
 import { registerLiveSimulationWebSocket } from './services/liveSimulationService.js';
+import { registerUnoR4WifiRelayWebSocket } from './services/unoR4WifiRelayService.js';
 import { initCompilerBoot } from './compiler/libraryBoot.js';
 import { initCompilerModule, isCompilerRole, isMainRole } from './compiler/index.js';
 import { initLibraryIndexService } from './services/libraryIndexService.js';
@@ -316,6 +317,7 @@ server.requestTimeout = 300000;
 server.keepAliveTimeout = 61000;
 server.headersTimeout = 66000;
 await registerLiveSimulationWebSocket(server);
+await registerUnoR4WifiRelayWebSocket(server);
 
 // backlog 4096: default (511) drops/refuses bursts of simultaneous connects
 // (e.g. 4000-user load tests) before the app can accept them.
