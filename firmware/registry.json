@@ -1,0 +1,18 @@
+{
+  "firmware": [
+    {
+      "id": "flipper-zero",
+      "boardType": "openhw-flipper-zero",
+      "name": "Flipper Zero Official Firmware 1.5.1 (f7)",
+      "format": "bin",
+      "file": "flipper-z-f7-full-1.5.1.bin"
+    },
+    {
+      "id": "esp32mosaico",
+      "boardType": "openhw-esp32mosaico",
+      "name": "ESP-Mosaico (ESP32-S31) Factory Firmware",
+      "format": "bin",
+      "file": "esp32mosaico-factory.bin"
+    }
+  ]
+}

@@ -13,6 +13,7 @@ import communityRouter from './community.js'
 import projectRouter from './project.js'
 import bugReportRouter from './bugReportRoutes.js'
 import certificateRouter from './certificateRoutes.js';
+import firmwareRoutes from './firmwareRoutes.js';
 
 import { requireAdmin } from '../middleware/authorization.js';
 import { createSharedSimulation, getSharedSimulation } from '../controllers/sharedSimulationController.js';
@@ -152,6 +153,7 @@ import adventureMapsRouter from './adventureMaps.js';
 
 router.use('/adventure-maps', adventureMapsRouter);
 router.use('/certificates', certificateRouter);
+router.use('/firmware', firmwareRoutes);
 
 // Public System Status (for landing page)
 router.get('/public/system-status', getPublicSystemStatus);
