@@ -56,3 +56,4 @@ export function getFirmwareBinary(req, res) {
   res.setHeader('Content-Disposition', `attachment; filename="${entry._file}"`);
   return fs.createReadStream(entry._fullPath).pipe(res);
 }
+

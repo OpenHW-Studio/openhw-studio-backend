@@ -7,3 +7,4 @@ router.get('/', listFirmware);
 router.get('/:id', getFirmwareBinary);
 
 export default router;
+

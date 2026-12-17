@@ -52,3 +52,4 @@ test('GET /api/firmware lists flipper-zero and esp32mosaico and streams binaries
     await new Promise((r) => server.close(r));
   }
 });
+
