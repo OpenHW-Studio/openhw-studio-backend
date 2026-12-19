@@ -10,7 +10,9 @@
     {
       "id": "esp32mosaico",
       "boardType": "openhw-esp32mosaico",
-      "name": "ESP-Mosaico (ESP32-S31) Factory Firmware",
+      "name": "ESP-Mosaico Vibe Mode Factory Firmware",
+      "description": "Official ESP-Mosaico (ESP32-S31) Vibe Mode factory firmware (480x480 QSPI CO5300 AMOLED + touch + AI button)",
+      "sizeBytes": 1882864,
       "format": "bin",
       "file": "esp32mosaico-factory.bin"
     }
