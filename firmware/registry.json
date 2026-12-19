@@ -15,6 +15,15 @@
       "sizeBytes": 1882864,
       "format": "bin",
       "file": "esp32mosaico-factory.bin"
+    },
+    {
+      "id": "esp32mosaico-tactility",
+      "boardType": "openhw-esp32mosaico",
+      "name": "Tactility OS v0.8.0 (ESP-Mosaico)",
+      "description": "Tactility Project v0.8.0 prebuilt merged firmware for ESP-Mosaico (ESP32-S31, LVGL GUI + app launcher, includes data partition)",
+      "sizeBytes": 16711680,
+      "format": "bin",
+      "file": "esp32mosaico-tactility-0.8.0.bin"
     }
   ]
 }
