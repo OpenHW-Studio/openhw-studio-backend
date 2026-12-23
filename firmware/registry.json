@@ -37,6 +37,24 @@
       "file": "flipper_rogue.bin"
     },
     {
+      "id": "flipper-sd",
+      "boardType": "openhw-flipper-zero-sd",
+      "name": "Flipper Zero microSD FAT16 Image (Apps + Assets)",
+      "description": "16 MB FAT16 SD card image with official Flipper Zero apps, assets, Manifest, dolphin, infrared, lfrfid, nfc, subghz, and badusb directories",
+      "sizeBytes": 16777216,
+      "format": "img",
+      "file": "flipper_sd.img"
+    },
+    {
+      "id": "flipper-momentum-sd",
+      "boardType": "openhw-flipper-zero-sd",
+      "name": "Flipper Zero Momentum mntm-012 microSD FAT16 Image",
+      "description": "32 MB FAT16 SD card image with Momentum mntm-012 apps, apps_data, asset_packs, dolphin animations, Manifest, infrared, lfrfid, nfc, subghz, badusb, wav_player, and fuzzer resources",
+      "sizeBytes": 33554432,
+      "format": "img",
+      "file": "flipper_momentum_sd.img"
+    },
+    {
       "id": "esp32mosaico",
       "boardType": "openhw-esp32mosaico",
       "name": "ESP-Mosaico Vibe Mode Factory Firmware",
