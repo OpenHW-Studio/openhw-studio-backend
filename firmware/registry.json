@@ -3,9 +3,38 @@
     {
       "id": "flipper-zero",
       "boardType": "openhw-flipper-zero",
-      "name": "Flipper Zero Official Firmware 1.5.1 (f7)",
+      "name": "Flipper Zero Official 1.5.1",
+      "description": "Flipper Zero Official Firmware 1.5.1 (f7 / STM32WB55RG)",
+      "sizeBytes": 771284,
       "format": "bin",
       "file": "flipper-z-f7-full-1.5.1.bin"
+    },
+    {
+      "id": "flipper-momentum",
+      "boardType": "openhw-flipper-zero",
+      "name": "Flipper Zero — Momentum",
+      "description": "Momentum custom firmware for Flipper Zero (f7 / STM32WB55RG)",
+      "sizeBytes": 876900,
+      "format": "bin",
+      "file": "flipper_momentum.bin"
+    },
+    {
+      "id": "flipper-unleashed",
+      "boardType": "openhw-flipper-zero",
+      "name": "Flipper Zero — Unleashed",
+      "description": "Unleashed custom firmware for Flipper Zero (f7 / STM32WB55RG)",
+      "sizeBytes": 877704,
+      "format": "bin",
+      "file": "flipper_unleashed.bin"
+    },
+    {
+      "id": "flipper-rogue",
+      "boardType": "openhw-flipper-zero",
+      "name": "Flipper Zero — RogueMaster",
+      "description": "RogueMaster custom firmware for Flipper Zero (f7 / STM32WB55RG)",
+      "sizeBytes": 841008,
+      "format": "bin",
+      "file": "flipper_rogue.bin"
     },
     {
       "id": "esp32mosaico",

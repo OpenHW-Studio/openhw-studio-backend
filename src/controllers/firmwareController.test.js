@@ -22,20 +22,28 @@ test('GET /api/firmware lists flipper-zero and esp32mosaico and streams binaries
     const body = await listRes.json();
     assert.ok(Array.isArray(body.firmware));
     const ids = body.firmware.map((f) => f.id);
-    assert.ok(ids.includes('flipper-zero'));
+    const expectedFlipperIds = [
+      'flipper-zero',
+      'flipper-momentum',
+      'flipper-unleashed',
+      'flipper-rogue',
+    ];
+    for (const fid of expectedFlipperIds) {
+      assert.ok(ids.includes(fid), `missing ${fid}`);
+      const meta = body.firmware.find((f) => f.id === fid);
+      assert.equal(meta.boardType, 'openhw-flipper-zero');
+      assert.equal(meta.format, 'bin');
+      assert.equal(meta.url, `/api/firmware/${fid}`);
+      assert.ok(meta.sizeBytes > 700_000);
+
+      const binRes = await fetch(`${baseUrl}/api/firmware/${fid}`);
+      assert.equal(binRes.status, 200);
+      assert.equal(binRes.headers.get('content-type'), 'application/octet-stream');
+      const buf = new Uint8Array(await binRes.arrayBuffer());
+      assert.equal(buf.length, meta.sizeBytes);
+    }
     assert.ok(ids.includes('esp32mosaico'));
-
-    const flipperMeta = body.firmware.find((f) => f.id === 'flipper-zero');
-    assert.equal(flipperMeta.boardType, 'openhw-flipper-zero');
-    assert.equal(flipperMeta.format, 'bin');
-    assert.equal(flipperMeta.url, '/api/firmware/flipper-zero');
-    assert.ok(flipperMeta.sizeBytes > 700_000);
-
-    const binRes = await fetch(`${baseUrl}/api/firmware/flipper-zero`);
-    assert.equal(binRes.status, 200);
-    assert.equal(binRes.headers.get('content-type'), 'application/octet-stream');
-    const buf = new Uint8Array(await binRes.arrayBuffer());
-    assert.equal(buf.length, flipperMeta.sizeBytes);
+    assert.ok(ids.includes('esp32mosaico-tactility'));
 
     const mosaicoRes = await fetch(`${baseUrl}/api/firmware/esp32mosaico`);
     assert.equal(mosaicoRes.status, 200);
