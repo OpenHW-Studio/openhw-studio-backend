@@ -1,6 +1,11 @@
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import User from "../models/User.js";
+import {
+  isCampusMode,
+  normalizeCampusUserClaims,
+  verifyCampusToken,
+} from "../utils/campusAuth.js";
 
 const parseCookieToken = (cookieHeader = "") => {
   if (!cookieHeader) return null;
@@ -25,18 +30,43 @@ export const protectRoute = async (req, res, next) => {
     if (!token) {
       return res.status(401).json({ message: "Unauthorized: No token provided" });
     }
-    if (!process.env.JWT_SECRET) {
-      console.error("[Auth] CRITICAL: JWT_SECRET is not defined in environment!");
+    let decoded;
+    let verifiedViaCampus = false;
+    if (isCampusMode()) {
+      try {
+        decoded = await verifyCampusToken(token);
+        verifiedViaCampus = true;
+      } catch (campusErr) {
+        if (process.env.JWT_SECRET) {
+          decoded = jwt.verify(token, process.env.JWT_SECRET);
+        } else {
+          throw campusErr;
+        }
+      }
+    } else {
+      if (!process.env.JWT_SECRET) {
+        console.error("[Auth] CRITICAL: JWT_SECRET is not defined in environment!");
+      }
+      // No per-request auth logging: at load-test scale, synchronous console
+      // output per request (token + decoded payload) saturates the event loop
+      // and the container log driver. Log only failures.
+      decoded = jwt.verify(token, process.env.JWT_SECRET);
     }
-    // No per-request auth logging: at load-test scale, synchronous console
-    // output per request (token + decoded payload) saturates the event loop
-    // and the container log driver. Log only failures.
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+
+    const userId = decoded.id || decoded.sub;
     if (mongoose.connection.readyState !== 1) {
+      if (verifiedViaCampus) {
+        req.user = normalizeCampusUserClaims(decoded);
+        return next();
+      }
       return res.status(503).json({ message: "Database connecting, please retry." });
     }
-    const user = await User.findById(decoded.id).select("-password");
+    const user = userId ? await User.findById(userId).select("-password") : null;
     if (!user) {
+      if (verifiedViaCampus) {
+        req.user = normalizeCampusUserClaims(decoded);
+        return next();
+      }
       return res.status(401).json({ message: "Unauthorized: User not found" });
     }
 
@@ -109,12 +139,35 @@ export const optionalAuth = async (req, res, next) => {
 
     // NOTE: no ?token= query fallback (see protectRoute).
     const token = bearerToken || cookieToken;
-    if (token && process.env.JWT_SECRET && mongoose.connection.readyState === 1) {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      const user = await User.findById(decoded.id).select("-password");
-      if (user) {
-        if (decoded.role) user.role = decoded.role;
-        req.user = user;
+    if (token) {
+      let decoded = null;
+      let verifiedViaCampus = false;
+      if (isCampusMode()) {
+        try {
+          decoded = await verifyCampusToken(token);
+          verifiedViaCampus = true;
+        } catch {
+          if (process.env.JWT_SECRET) {
+            decoded = jwt.verify(token, process.env.JWT_SECRET);
+          }
+        }
+      } else if (process.env.JWT_SECRET && mongoose.connection.readyState === 1) {
+        decoded = jwt.verify(token, process.env.JWT_SECRET);
+      }
+
+      if (decoded) {
+        const userId = decoded.id || decoded.sub;
+        if (mongoose.connection.readyState === 1 && userId) {
+          const user = await User.findById(userId).select("-password");
+          if (user) {
+            if (decoded.role) user.role = decoded.role;
+            req.user = user;
+          } else if (verifiedViaCampus) {
+            req.user = normalizeCampusUserClaims(decoded);
+          }
+        } else if (verifiedViaCampus) {
+          req.user = normalizeCampusUserClaims(decoded);
+        }
       }
     }
   } catch (error) {
