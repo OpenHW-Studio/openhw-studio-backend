@@ -8,6 +8,7 @@ import {
   createInstitute,
   createInstituteTeacher,
   getInstituteCampus,
+  getInstituteGraph,
   getInstituteOverview,
   getInstituteSettings,
   importInstituteStudents,
@@ -58,5 +59,6 @@ router.patch('/classrooms/:id', ...scoped, updateInstituteClassroom);
 
 router.get('/settings', ...scoped, getInstituteSettings);
 router.patch('/settings', ...scoped, updateInstituteSettings);
+router.get('/graph', ...scoped, getInstituteGraph);
 
 export default router;

@@ -16,7 +16,15 @@ import certificateRouter from './certificateRoutes.js';
 import firmwareRoutes from './firmwareRoutes.js';
 import campusRoutes from './campus.js';
 import instituteRoutes from './institute.js';
-import { createInstitute } from '../controllers/instituteController.js';
+import {
+  addAdminInstituteManager,
+  addAdminInstituteStudent,
+  addAdminInstituteTeacher,
+  createInstitute,
+  getAdminInstituteGraph,
+  listAdminInstitutes,
+  patchAdminInstituteNode,
+} from '../controllers/instituteController.js';
 
 import { requireAdmin } from '../middleware/authorization.js';
 import { createSharedSimulation, getSharedSimulation } from '../controllers/sharedSimulationController.js';
@@ -159,7 +167,13 @@ router.use('/certificates', certificateRouter);
 router.use('/firmware', firmwareRoutes);
 router.use('/campus', campusRoutes);
 router.use('/institute', instituteRoutes);
+router.get('/admin/institutes', protectRoute, requireAdmin, listAdminInstitutes);
 router.post('/admin/institutes', protectRoute, requireAdmin, createInstitute);
+router.get('/admin/institutes/graph', protectRoute, requireAdmin, getAdminInstituteGraph);
+router.post('/admin/institutes/:id/managers', protectRoute, requireAdmin, addAdminInstituteManager);
+router.post('/admin/institutes/:id/teachers', protectRoute, requireAdmin, addAdminInstituteTeacher);
+router.post('/admin/institutes/:id/students', protectRoute, requireAdmin, addAdminInstituteStudent);
+router.patch('/admin/institutes/nodes/:nodeType/:nodeId', protectRoute, requireAdmin, patchAdminInstituteNode);
 
 // Public System Status (for landing page)
 router.get('/public/system-status', getPublicSystemStatus);

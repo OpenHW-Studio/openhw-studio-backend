@@ -14,6 +14,7 @@ import {
 } from '../utils/campusHelpers.js';
 import {
   INSTITUTE_OTP_TTL_MS,
+  buildInstituteGraph,
   generateCampusSyncToken,
   generateInstituteOtp,
   hashOtp,
@@ -636,5 +637,337 @@ export const updateInstituteSettings = async (req, res) => {
     });
   } catch (error) {
     return res.status(500).json({ message: 'Failed to update settings.', error: error.message });
+  }
+};
+
+// ─── Global Admin CRUD & Relationship Graph ──────────────────────────────────
+
+export const listAdminInstitutes = async (req, res) => {
+  try {
+    const institutes = await Institute.find().sort({ createdAt: -1 }).lean();
+    const instIds = institutes.map((i) => i._id);
+
+    const [users, classrooms] = await Promise.all([
+      User.find({ instituteId: { $in: instIds } })
+        .select('role instituteId')
+        .lean(),
+      Class.find({ instituteId: { $in: instIds } })
+        .select('instituteId archived')
+        .lean(),
+    ]);
+
+    const countsByInst = new Map();
+    for (const id of instIds) {
+      countsByInst.set(String(id), { managers: 0, teachers: 0, students: 0, classrooms: 0 });
+    }
+    for (const u of users) {
+      const c = countsByInst.get(String(u.instituteId));
+      if (!c) continue;
+      if (u.role === 'institute_admin') c.managers += 1;
+      else if (u.role === 'teacher') c.teachers += 1;
+      else if (u.role === 'student') c.students += 1;
+    }
+    for (const cls of classrooms) {
+      const c = countsByInst.get(String(cls.instituteId));
+      if (!c) continue;
+      c.classrooms += 1;
+    }
+
+    return res.status(200).json({
+      institutes: institutes.map((inst) => ({
+        _id: inst._id,
+        name: inst.name,
+        code: inst.code,
+        domain: inst.domain || '',
+        status: inst.status || 'active',
+        lanServerUrl: inst.lanServerUrl || '',
+        campusBoxId: inst.campusBoxId || '',
+        campusJoinCode: inst.campusJoinCode || '',
+        campusLastSeenAt: inst.campusLastSeenAt || null,
+        campusOnline: isCampusOnline(inst.campusLastSeenAt),
+        seatLimit: inst.seatLimit || { teachers: 50, students: 500 },
+        policies: inst.policies || {},
+        counts: countsByInst.get(String(inst._id)) || {
+          managers: 0,
+          teachers: 0,
+          students: 0,
+          classrooms: 0,
+        },
+        createdAt: inst.createdAt,
+      })),
+    });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to list institutes.', error: error.message });
+  }
+};
+
+async function upsertInstituteMember({ instituteId, role, body, classroomId = null }) {
+  const name = String(body?.name || '').trim();
+  const email = String(body?.email || '').trim().toLowerCase();
+  const password = String(body?.password || '');
+  if (!email) {
+    return { status: 400, message: 'Email is required.' };
+  }
+
+  let user = await User.findOne({ email });
+  if (user) {
+    user.role = role;
+    user.instituteId = instituteId;
+    if (name) user.name = name;
+    if (password) user.password = await argon2.hash(password);
+    user.status = 'active';
+    user.isBlocked = false;
+    await user.save();
+  } else {
+    if (!name) {
+      return { status: 400, message: 'Name is required when creating a new user.' };
+    }
+    user = await User.create({
+      name,
+      email,
+      password: password ? await argon2.hash(password) : undefined,
+      role,
+      instituteId,
+      status: 'active',
+    });
+  }
+
+  if (role === 'institute_admin') {
+    await Institute.findByIdAndUpdate(instituteId, { $addToSet: { admins: user._id } });
+  }
+
+  if (role === 'student' && classroomId && mongoose.Types.ObjectId.isValid(classroomId)) {
+    await Class.findOneAndUpdate(
+      { _id: classroomId, instituteId },
+      { $addToSet: { students: user._id } },
+    );
+  }
+
+  return { status: 201, user: sanitizeUser(user) };
+}
+
+export const addAdminInstituteManager = async (req, res) => {
+  try {
+    const instituteId = req.params.id;
+    if (!mongoose.Types.ObjectId.isValid(instituteId)) {
+      return res.status(400).json({ message: 'Invalid institute id.' });
+    }
+    const inst = await Institute.findById(instituteId);
+    if (!inst) return res.status(404).json({ message: 'Institute not found.' });
+
+    const result = await upsertInstituteMember({
+      instituteId: inst._id,
+      role: 'institute_admin',
+      body: req.body || {},
+    });
+    if (result.status !== 201) return res.status(result.status).json({ message: result.message });
+    return res.status(201).json({ manager: result.user });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to add manager.', error: error.message });
+  }
+};
+
+export const addAdminInstituteTeacher = async (req, res) => {
+  try {
+    const instituteId = req.params.id;
+    if (!mongoose.Types.ObjectId.isValid(instituteId)) {
+      return res.status(400).json({ message: 'Invalid institute id.' });
+    }
+    const inst = await Institute.findById(instituteId);
+    if (!inst) return res.status(404).json({ message: 'Institute not found.' });
+
+    const result = await upsertInstituteMember({
+      instituteId: inst._id,
+      role: 'teacher',
+      body: req.body || {},
+    });
+    if (result.status !== 201) return res.status(result.status).json({ message: result.message });
+    return res.status(201).json({ teacher: result.user });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to add teacher.', error: error.message });
+  }
+};
+
+export const addAdminInstituteStudent = async (req, res) => {
+  try {
+    const instituteId = req.params.id;
+    if (!mongoose.Types.ObjectId.isValid(instituteId)) {
+      return res.status(400).json({ message: 'Invalid institute id.' });
+    }
+    const inst = await Institute.findById(instituteId);
+    if (!inst) return res.status(404).json({ message: 'Institute not found.' });
+
+    const result = await upsertInstituteMember({
+      instituteId: inst._id,
+      role: 'student',
+      body: req.body || {},
+      classroomId: req.body?.classroomId || null,
+    });
+    if (result.status !== 201) return res.status(result.status).json({ message: result.message });
+    return res.status(201).json({ student: result.user });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to add student.', error: error.message });
+  }
+};
+
+export const patchAdminInstituteNode = async (req, res) => {
+  try {
+    const { nodeType, nodeId } = req.params;
+    const body = req.body || {};
+
+    if (!mongoose.Types.ObjectId.isValid(nodeId)) {
+      return res.status(400).json({ message: 'Invalid nodeId.' });
+    }
+
+    if (nodeType === 'institute') {
+      const institute = await Institute.findById(nodeId);
+      if (!institute) return res.status(404).json({ message: 'Institute not found.' });
+
+      if (body.status && ['active', 'suspended'].includes(body.status)) {
+        institute.status = body.status;
+      }
+      if (body.lanServerUrl !== undefined) {
+        const normalized = normalizeLanServerUrl(body.lanServerUrl);
+        if (normalized === null) {
+          return res.status(400).json({ message: 'lanServerUrl must be a valid http:// or https:// URL.' });
+        }
+        institute.lanServerUrl = normalized;
+      }
+      if (body.rotateJoinCode) {
+        institute.campusJoinCode = generateCampusJoinCode();
+      } else if (body.campusJoinCode !== undefined) {
+        const code = normalizeCampusJoinCode(body.campusJoinCode);
+        if (code === null) return res.status(400).json({ message: 'campusJoinCode must be 6 digits.' });
+        institute.campusJoinCode = code;
+      }
+      await institute.save();
+      return res.status(200).json({ ok: true, nodeType, node: institute });
+    }
+
+    if (nodeType === 'classroom') {
+      const classroom = await Class.findById(nodeId);
+      if (!classroom) return res.status(404).json({ message: 'Classroom not found.' });
+
+      if (body.teacherId !== undefined && mongoose.Types.ObjectId.isValid(body.teacherId)) {
+        classroom.teacher = body.teacherId;
+      }
+      if (typeof body.archived === 'boolean') {
+        classroom.archived = body.archived;
+      }
+      if (body.instituteId !== undefined && mongoose.Types.ObjectId.isValid(body.instituteId)) {
+        classroom.instituteId = body.instituteId;
+      }
+      if (body.lanServerUrl !== undefined) {
+        const normalized = normalizeLanServerUrl(body.lanServerUrl);
+        if (normalized === null) {
+          return res.status(400).json({ message: 'lanServerUrl must be a valid http:// or https:// URL.' });
+        }
+        classroom.lanServerUrl = normalized;
+      }
+      if (body.enrollStudentId && mongoose.Types.ObjectId.isValid(body.enrollStudentId)) {
+        if (!classroom.students.some((s) => String(s) === String(body.enrollStudentId))) {
+          classroom.students.push(body.enrollStudentId);
+        }
+      }
+      await classroom.save();
+      return res.status(200).json({ ok: true, nodeType, node: classroom });
+    }
+
+    if (['manager', 'teacher', 'student'].includes(nodeType)) {
+      const user = await User.findById(nodeId);
+      if (!user) return res.status(404).json({ message: 'User not found.' });
+
+      if (body.status && ['active', 'suspended', 'blocked'].includes(body.status)) {
+        user.status = body.status;
+        user.isBlocked = body.status === 'blocked';
+      }
+      if (typeof body.isBlocked === 'boolean') {
+        user.isBlocked = body.isBlocked;
+        if (body.isBlocked) user.status = 'blocked';
+      }
+      if (body.unlock) {
+        user.failed_attempts = 0;
+        user.account_locked_until = null;
+        user.status = 'active';
+        user.isBlocked = false;
+      }
+      if (body.newPassword && String(body.newPassword).length >= 6) {
+        user.password = await argon2.hash(String(body.newPassword));
+      }
+      if (body.instituteId !== undefined && mongoose.Types.ObjectId.isValid(body.instituteId)) {
+        user.instituteId = body.instituteId;
+      }
+      await user.save();
+      return res.status(200).json({ ok: true, nodeType, node: sanitizeUser(user) });
+    }
+
+    return res.status(400).json({ message: `Unsupported nodeType: ${nodeType}` });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to update node.', error: error.message });
+  }
+};
+
+export const getAdminInstituteGraph = async (req, res) => {
+  try {
+    const instituteId = String(req.query?.instituteId || '').trim();
+    const instFilter =
+      instituteId && mongoose.Types.ObjectId.isValid(instituteId)
+        ? { _id: instituteId }
+        : {};
+
+    const institutes = await Institute.find(instFilter).lean();
+    const instIds = institutes.map((i) => i._id);
+
+    const [users, classrooms] = await Promise.all([
+      User.find({
+        instituteId: { $in: instIds },
+        role: { $in: ['institute_admin', 'teacher', 'student'] },
+      })
+        .select('name email role instituteId status isBlocked')
+        .lean(),
+      Class.find({ instituteId: { $in: instIds } })
+        .select('name joinCode teacher students instituteId archived lanServerUrl campusJoinCode')
+        .lean(),
+    ]);
+
+    const graph = buildInstituteGraph({
+      institutes,
+      users,
+      classrooms,
+      includeManagers: true,
+    });
+    return res.status(200).json(graph);
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to build org graph.', error: error.message });
+  }
+};
+
+export const getInstituteGraph = async (req, res) => {
+  try {
+    const instituteId = req.user.instituteId;
+    const institute = await Institute.findById(instituteId).lean();
+    if (!institute) return res.status(404).json({ message: 'Institute not found.' });
+
+    const [users, classrooms] = await Promise.all([
+      User.find({
+        instituteId,
+        role: { $in: ['teacher', 'student'] },
+      })
+        .select('name email role instituteId status isBlocked')
+        .lean(),
+      Class.find({ instituteId })
+        .select('name joinCode teacher students instituteId archived lanServerUrl campusJoinCode')
+        .lean(),
+    ]);
+
+    const graph = buildInstituteGraph({
+      institutes: [institute],
+      users,
+      classrooms,
+      includeManagers: false,
+    });
+    return res.status(200).json(graph);
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to build institute graph.', error: error.message });
   }
 };

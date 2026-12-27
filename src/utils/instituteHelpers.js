@@ -65,3 +65,209 @@ export function verifyPendingInstituteToken(token, secret = process.env.JWT_SECR
   }
   return decoded;
 }
+
+/**
+ * Pure hierarchical relationship graph builder for Institutes, Managers,
+ * Teachers, Classrooms, and Students. Never includes password/OTP hashes.
+ *
+ * Hierarchy edges:
+ *   - institute -> manager (`manages`)
+ *   - institute -> teacher (`employs`)
+ *   - teacher -> classroom (`teaches`) [or institute -> classroom if unassigned]
+ *   - classroom -> student (`enrolled`)
+ *   - institute -> student (`member`) for students not enrolled in any classroom
+ */
+export function buildInstituteGraph({
+  institutes = [],
+  users = [],
+  classrooms = [],
+  includeManagers = true,
+} = {}) {
+  const nodes = [];
+  const edges = [];
+  const nodeIds = new Set();
+  const edgeKeys = new Set();
+
+  const addNode = (node) => {
+    if (!node?.id || nodeIds.has(node.id)) return;
+    nodeIds.add(node.id);
+    nodes.push(node);
+  };
+
+  const addEdge = (from, to, relation) => {
+    if (!from || !to || !nodeIds.has(from) || !nodeIds.has(to)) return;
+    const key = `${from}->${to}:${relation}`;
+    if (edgeKeys.has(key)) return;
+    edgeKeys.add(key);
+    edges.push({ id: key, from, to, relation });
+  };
+
+  const instIdSet = new Set();
+  const counts = {
+    institutes: 0,
+    managers: 0,
+    teachers: 0,
+    classrooms: 0,
+    students: 0,
+  };
+
+  for (const inst of institutes) {
+    const rawId = String(inst._id || inst.id);
+    const id = `institute:${rawId}`;
+    instIdSet.add(rawId);
+    counts.institutes += 1;
+    addNode({
+      id,
+      rawId,
+      type: 'institute',
+      label: inst.name || inst.code || 'Institute',
+      subtitle: inst.code || inst.domain || '',
+      status: inst.status || 'active',
+      instituteId: rawId,
+      meta: {
+        code: inst.code || '',
+        domain: inst.domain || '',
+        lanServerUrl: inst.lanServerUrl || '',
+        campusBoxId: inst.campusBoxId || '',
+        campusJoinCode: inst.campusJoinCode || '',
+        campusLastSeenAt: inst.campusLastSeenAt || null,
+        campusOnline: isCampusOnline(inst.campusLastSeenAt),
+        seatLimit: inst.seatLimit || { teachers: 50, students: 500 },
+      },
+    });
+  }
+
+  const userById = new Map();
+  const enrolledStudentIds = new Set();
+
+  for (const u of users) {
+    const rawId = String(u._id || u.id);
+    userById.set(rawId, u);
+    const instId = u.instituteId ? String(u.instituteId) : null;
+    if (instId && !instIdSet.has(instId)) continue;
+
+    if (u.role === 'institute_admin') {
+      if (!includeManagers) continue;
+      counts.managers += 1;
+      const nodeId = `manager:${rawId}`;
+      addNode({
+        id: nodeId,
+        rawId,
+        type: 'manager',
+        label: u.name || u.email || 'Manager',
+        subtitle: u.email || '',
+        status: u.isBlocked ? 'blocked' : u.status || 'active',
+        instituteId: instId,
+        meta: {
+          email: u.email || '',
+          isBlocked: Boolean(u.isBlocked),
+          role: 'institute_admin',
+        },
+      });
+      if (instId) addEdge(`institute:${instId}`, nodeId, 'manages');
+    } else if (u.role === 'teacher') {
+      counts.teachers += 1;
+      const nodeId = `teacher:${rawId}`;
+      addNode({
+        id: nodeId,
+        rawId,
+        type: 'teacher',
+        label: u.name || u.email || 'Teacher',
+        subtitle: u.email || '',
+        status: u.isBlocked ? 'blocked' : u.status || 'active',
+        instituteId: instId,
+        meta: {
+          email: u.email || '',
+          isBlocked: Boolean(u.isBlocked),
+          role: 'teacher',
+        },
+      });
+      if (instId) addEdge(`institute:${instId}`, nodeId, 'employs');
+    } else if (u.role === 'student') {
+      counts.students += 1;
+      const nodeId = `student:${rawId}`;
+      addNode({
+        id: nodeId,
+        rawId,
+        type: 'student',
+        label: u.name || u.email || 'Student',
+        subtitle: u.email || '',
+        status: u.isBlocked ? 'blocked' : u.status || 'active',
+        instituteId: instId,
+        meta: {
+          email: u.email || '',
+          isBlocked: Boolean(u.isBlocked),
+          role: 'student',
+        },
+      });
+    }
+  }
+
+  for (const cls of classrooms) {
+    const rawId = String(cls._id || cls.id);
+    const instId = cls.instituteId ? String(cls.instituteId) : null;
+    if (instId && !instIdSet.has(instId)) continue;
+
+    counts.classrooms += 1;
+    const teacherRawId = cls.teacher
+      ? String(typeof cls.teacher === 'object' ? cls.teacher._id || cls.teacher.id : cls.teacher)
+      : null;
+    const studentList = Array.isArray(cls.students)
+      ? cls.students.map((s) => String(typeof s === 'object' ? s._id || s.id : s))
+      : [];
+
+    const clsNodeId = `classroom:${rawId}`;
+    addNode({
+      id: clsNodeId,
+      rawId,
+      type: 'classroom',
+      label: cls.name || 'Classroom',
+      subtitle: cls.joinCode ? `Code ${cls.joinCode}` : '',
+      status: cls.archived ? 'archived' : 'active',
+      instituteId: instId,
+      meta: {
+        joinCode: cls.joinCode || '',
+        teacherId: teacherRawId,
+        archived: Boolean(cls.archived),
+        studentCount: studentList.length,
+        lanServerUrl: cls.lanServerUrl || '',
+        campusJoinCode: cls.campusJoinCode || '',
+      },
+    });
+
+    if (teacherRawId && nodeIds.has(`teacher:${teacherRawId}`)) {
+      addEdge(`teacher:${teacherRawId}`, clsNodeId, 'teaches');
+    } else if (instId) {
+      addEdge(`institute:${instId}`, clsNodeId, 'owns');
+    }
+
+    for (const sId of studentList) {
+      const sNodeId = `student:${sId}`;
+      if (nodeIds.has(sNodeId)) {
+        enrolledStudentIds.add(sId);
+        addEdge(clsNodeId, sNodeId, 'enrolled');
+      }
+    }
+  }
+
+  // Attach unassigned students directly to their institute node
+  for (const u of users) {
+    if (u.role !== 'student') continue;
+    const rawId = String(u._id || u.id);
+    if (enrolledStudentIds.has(rawId)) continue;
+    const instId = u.instituteId ? String(u.instituteId) : null;
+    if (instId && nodeIds.has(`institute:${instId}`) && nodeIds.has(`student:${rawId}`)) {
+      addEdge(`institute:${instId}`, `student:${rawId}`, 'member');
+    }
+  }
+
+  return {
+    nodes,
+    edges,
+    summary: {
+      ...counts,
+      totalNodes: nodes.length,
+      totalEdges: edges.length,
+    },
+  };
+}
