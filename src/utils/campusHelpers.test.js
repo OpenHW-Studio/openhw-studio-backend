@@ -29,6 +29,8 @@ test('normalizeLanServerUrl validates http/https and strips trailing slashes', (
   assert.equal(normalizeLanServerUrl('javascript:alert(1)'), null);
   assert.equal(normalizeLanServerUrl('ftp://files.local'), null);
   assert.equal(normalizeLanServerUrl('not-a-url'), null);
+  assert.equal(normalizeLanServerUrl('https://user:pass@openhw.local'), null);
+  assert.equal(normalizeLanServerUrl(`https://openhw.local/${'a'.repeat(520)}`), null);
 });
 
 test('normalizeCampusJoinCode and generateCampusJoinCode enforce 6-digit format', () => {

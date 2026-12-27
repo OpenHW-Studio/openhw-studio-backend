@@ -15,10 +15,12 @@ import {
 import {
   INSTITUTE_OTP_TTL_MS,
   buildInstituteGraph,
+  evaluateOtpAttempt,
   generateCampusSyncToken,
   generateInstituteOtp,
   hashOtp,
   isCampusOnline,
+  isValidEmail,
   maskEmail,
   signPendingInstituteToken,
   verifyOtpHash,
@@ -36,6 +38,9 @@ async function verifyPassword(storedHash, plainPassword) {
 }
 
 function issueInstituteJwt(user) {
+  if (!process.env.JWT_SECRET) {
+    throw new Error('JWT_SECRET is not configured');
+  }
   return jwt.sign(
     {
       id: user._id,
@@ -51,6 +56,7 @@ async function sendInstituteOtpChallenge(user, res) {
   const otp = generateInstituteOtp();
   user.instituteOtpHash = hashOtp(otp);
   user.instituteOtpExpiresAt = new Date(Date.now() + INSTITUTE_OTP_TTL_MS);
+  user.instituteOtpAttempts = 0;
   await user.save();
 
   const emailMasked = maskEmail(user.email);
@@ -185,15 +191,27 @@ export const instituteVerifyOtp = async (req, res) => {
     if (!user || user.role !== 'institute_admin') {
       return res.status(403).json({ message: 'Institute admin account not found.' });
     }
-    if (!user.instituteOtpExpiresAt || new Date(user.instituteOtpExpiresAt).getTime() < Date.now()) {
-      return res.status(401).json({ message: 'OTP expired. Please sign in again.' });
-    }
-    if (!verifyOtpHash(otp, user.instituteOtpHash)) {
-      return res.status(401).json({ message: 'Invalid verification code.' });
+    const check = evaluateOtpAttempt({
+      otp,
+      expectedHash: user.instituteOtpHash,
+      expiresAt: user.instituteOtpExpiresAt,
+      attempts: user.instituteOtpAttempts || 0,
+    });
+    if (!check.ok) {
+      if (check.clearOtp) {
+        user.instituteOtpHash = null;
+        user.instituteOtpExpiresAt = null;
+        user.instituteOtpAttempts = 0;
+      } else {
+        user.instituteOtpAttempts = check.attempts;
+      }
+      await user.save();
+      return res.status(check.status).json({ message: check.message });
     }
 
     user.instituteOtpHash = null;
     user.instituteOtpExpiresAt = null;
+    user.instituteOtpAttempts = 0;
     await user.save();
 
     const token = issueInstituteJwt(user);
@@ -536,7 +554,10 @@ export const updateInstituteStudent = async (req, res) => {
       student.status = 'active';
       student.isBlocked = false;
     }
-    if (newPassword && String(newPassword).length >= 6) {
+    if (newPassword !== undefined) {
+      if (String(newPassword).length < 8) {
+        return res.status(400).json({ message: 'New password must be at least 8 characters.' });
+      }
       student.password = await argon2.hash(String(newPassword));
     }
 
@@ -715,12 +736,18 @@ async function upsertInstituteMember({ instituteId, role, body, classroomId = nu
   const name = String(body?.name || '').trim();
   const email = String(body?.email || '').trim().toLowerCase();
   const password = String(body?.password || '');
-  if (!email) {
-    return { status: 400, message: 'Email is required.' };
+  if (!isValidEmail(email)) {
+    return { status: 400, message: 'A valid email address is required.' };
+  }
+  if (password && password.length < 8) {
+    return { status: 400, message: 'Password must be at least 8 characters.' };
   }
 
   let user = await User.findOne({ email });
   if (user) {
+    if (user.role === 'admin') {
+      return { status: 403, message: 'Cannot modify a global admin account.' };
+    }
     user.role = role;
     user.instituteId = instituteId;
     if (name) user.name = name;
@@ -901,7 +928,10 @@ export const patchAdminInstituteNode = async (req, res) => {
         user.status = 'active';
         user.isBlocked = false;
       }
-      if (body.newPassword && String(body.newPassword).length >= 6) {
+      if (body.newPassword !== undefined) {
+        if (String(body.newPassword).length < 8) {
+          return res.status(400).json({ message: 'New password must be at least 8 characters.' });
+        }
         user.password = await argon2.hash(String(body.newPassword));
       }
       if (body.instituteId !== undefined && mongoose.Types.ObjectId.isValid(body.instituteId)) {

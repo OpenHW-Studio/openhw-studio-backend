@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildInstituteGraph,
+  evaluateOtpAttempt,
   generateCampusSyncToken,
   generateInstituteOtp,
   hashOtp,
@@ -99,4 +100,39 @@ test('buildInstituteGraph constructs hierarchy without exposing secrets', () => 
   const serialized = JSON.stringify(graph);
   assert.equal(serialized.includes('secret'), false);
   assert.equal(serialized.includes('instituteOtpHash'), false);
+});
+
+test('evaluateOtpAttempt enforces 5-attempt brute-force lockout and expiry', () => {
+  const otp = '482910';
+  const expectedHash = hashOtp(otp);
+  const expiresAt = new Date(Date.now() + 60_000);
+
+  // Attempt 1..4 fail with 401
+  const fail1 = evaluateOtpAttempt({ otp: '000000', expectedHash, expiresAt, attempts: 0 });
+  assert.equal(fail1.ok, false);
+  assert.equal(fail1.status, 401);
+  assert.equal(fail1.clearOtp, false);
+  assert.equal(fail1.attempts, 1);
+
+  // Attempt 5 triggers 429 lockout and clears OTP
+  const fail5 = evaluateOtpAttempt({ otp: '000000', expectedHash, expiresAt, attempts: 4 });
+  assert.equal(fail5.ok, false);
+  assert.equal(fail5.status, 429);
+  assert.equal(fail5.clearOtp, true);
+
+  // Expired OTP rejected and cleared
+  const expired = evaluateOtpAttempt({
+    otp,
+    expectedHash,
+    expiresAt: new Date(Date.now() - 1000),
+    attempts: 0,
+  });
+  assert.equal(expired.ok, false);
+  assert.equal(expired.status, 401);
+  assert.equal(expired.clearOtp, true);
+
+  // Valid OTP passes
+  const ok = evaluateOtpAttempt({ otp, expectedHash, expiresAt, attempts: 2 });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.clearOtp, true);
 });

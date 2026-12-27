@@ -2,7 +2,39 @@ import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 
 export const INSTITUTE_OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
+export const INSTITUTE_OTP_MAX_ATTEMPTS = 5;
 export const INSTITUTE_PORTAL_MESSAGE = 'Please sign in at /institute/login';
+const BASIC_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function isValidEmail(email) {
+  return typeof email === 'string' && email.length <= 254 && BASIC_EMAIL_RE.test(email.trim());
+}
+
+/**
+ * Evaluate a single Institute OTP attempt with brute-force lockout.
+ */
+export function evaluateOtpAttempt({ otp, expectedHash, expiresAt, attempts = 0, nowMs = Date.now() }) {
+  if (!expiresAt || new Date(expiresAt).getTime() < nowMs) {
+    return { ok: false, status: 401, clearOtp: true, message: 'OTP expired. Please sign in again.' };
+  }
+  if (attempts >= INSTITUTE_OTP_MAX_ATTEMPTS) {
+    return { ok: false, status: 429, clearOtp: true, message: 'Too many failed OTP attempts. Please sign in again.' };
+  }
+  if (!verifyOtpHash(otp, expectedHash)) {
+    const nextAttempts = attempts + 1;
+    const locked = nextAttempts >= INSTITUTE_OTP_MAX_ATTEMPTS;
+    return {
+      ok: false,
+      status: locked ? 429 : 401,
+      clearOtp: locked,
+      attempts: locked ? 0 : nextAttempts,
+      message: locked
+        ? 'Too many failed OTP attempts. Please sign in again.'
+        : 'Invalid verification code.',
+    };
+  }
+  return { ok: true, status: 200, clearOtp: true, attempts: 0 };
+}
 
 export function generateInstituteOtp() {
   return String(crypto.randomInt(100000, 1000000));

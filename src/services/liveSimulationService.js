@@ -572,7 +572,7 @@ export async function registerLiveSimulationWebSocket(httpServer) {
       throw new Error("ws module missing WebSocketServer export");
     }
 
-    const liveWss = new WebSocketServer({ noServer: true });
+    const liveWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
 
     // Server-side ping/pong heartbeat so reverse proxies and browsers do not
     // drop idle classroom meeting sockets, while dead half-open sockets are
