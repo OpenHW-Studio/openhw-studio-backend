@@ -8,6 +8,11 @@ import fs from "fs";
 import User from "../models/User.js";
 import AdventureMap from "../models/AdventureMap.js";
 import { getClassroomAssetPublicPath } from "../middleware/classroomUpload.js";
+import {
+  generateCampusJoinCode,
+  normalizeCampusJoinCode,
+  normalizeLanServerUrl,
+} from "../utils/campusHelpers.js";
 //enhanced
 const { ObjectId } = mongoose.Types;
 
@@ -424,6 +429,85 @@ export const updateClassroom = async (req, res) => {
     return res
       .status(500)
       .json({ message: "Failed to update class.", error: error.message });
+  }
+};
+
+export const updateClassroomCampus = async (req, res) => {
+  try {
+    const { classId } = req.params;
+    const {
+      lanServerUrl,
+      campusJoinCode,
+      campusBoxId,
+      regenerateJoinCode,
+    } = req.body || {};
+
+    if (!isValidObjectId(classId)) {
+      return res.status(400).json({ message: "Invalid classId." });
+    }
+
+    const classroom = await Class.findById(classId);
+    if (!classroom) {
+      return res.status(404).json({ message: "Class not found." });
+    }
+
+    if (classroom.teacher.toString() !== req.user._id.toString() && req.user.role !== "admin") {
+      return res
+        .status(403)
+        .json({ message: "Only the class teacher or an admin can update campus settings." });
+    }
+
+    const updates = {};
+
+    if (lanServerUrl !== undefined) {
+      const normalizedUrl = normalizeLanServerUrl(lanServerUrl);
+      if (normalizedUrl === null) {
+        return res
+          .status(400)
+          .json({ message: "lanServerUrl must be a valid http:// or https:// URL." });
+      }
+      updates.lanServerUrl = normalizedUrl;
+    }
+
+    if (campusBoxId !== undefined) {
+      updates.campusBoxId = typeof campusBoxId === "string" ? campusBoxId.trim() : "";
+    }
+
+    if (regenerateJoinCode) {
+      updates.campusJoinCode = generateCampusJoinCode();
+    } else if (campusJoinCode !== undefined) {
+      const normalizedCode = normalizeCampusJoinCode(campusJoinCode);
+      if (normalizedCode === null) {
+        return res
+          .status(400)
+          .json({ message: "campusJoinCode must be exactly 6 digits." });
+      }
+      updates.campusJoinCode = normalizedCode;
+    } else if (updates.lanServerUrl && !classroom.campusJoinCode) {
+      // Auto-assign a 6-digit school/class code the first time a LAN URL is saved.
+      updates.campusJoinCode = generateCampusJoinCode();
+    }
+
+    const updatedClassroom = await Class.findByIdAndUpdate(classId, updates, {
+      new: true,
+      runValidators: true,
+    })
+      .populate("teacher", "name email role bio image")
+      .populate("students", "name email role image")
+      .populate("assignments")
+      .populate({
+        path: "notices",
+        populate: { path: "createdBy", select: "name email role image" },
+      });
+
+    return res.status(200).json({
+      message: "Campus settings updated successfully.",
+      classroom: updatedClassroom,
+    });
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ message: "Failed to update campus settings.", error: error.message });
   }
 };
 

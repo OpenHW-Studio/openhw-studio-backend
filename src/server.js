@@ -15,6 +15,7 @@ import { initCompilerBoot } from './compiler/libraryBoot.js';
 import { initCompilerModule, isCompilerRole, isMainRole } from './compiler/index.js';
 import { initLibraryIndexService } from './services/libraryIndexService.js';
 import { startAccountPurgeWorker } from './workers/accountPurgeWorker.js';
+import { isCampusMode } from './utils/campusAuth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -233,7 +234,11 @@ if (isCompilerRole()) {
 }
 
 app.get('/api/health', (req, res) => {
-  res.status(200).json({ status: 'ok', role: ROLE, timestamp: new Date().toISOString() });
+  const payload = { status: 'ok', role: ROLE, timestamp: new Date().toISOString() };
+  if (isCampusMode()) {
+    payload.campusMode = true;
+  }
+  res.status(200).json(payload);
 });
 
 // Compiler-worker serves nothing below: no examples, avatars, or uploads.

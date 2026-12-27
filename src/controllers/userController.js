@@ -208,6 +208,13 @@ const signinUser = async (req, res) => {
       }
     } catch {}
 
+    // Strict portal isolation: institute_admin must use /institute/login (with Email OTP).
+    if (user.role === 'institute_admin') {
+      return res.status(403).json({
+        message: "Please sign in at /institute/login",
+      });
+    }
+
     // If admin is logging in as teacher/student/user, override the role in the JWT
     let roleForToken = user.role;
     if (user.role === 'admin' && role && ['teacher', 'student', 'user'].includes(role)) {
@@ -573,6 +580,13 @@ const googleLogin = async (req, res) => {
       if (adminEmails.includes(user.email.toLowerCase()) && user.role !== "admin") {
         user.role = "admin";
         await user.save();
+      }
+
+      // Strict portal isolation: institute_admin must use /institute/login (with Email OTP).
+      if (user.role === 'institute_admin') {
+        return res.status(403).json({
+          message: "Please sign in at /institute/login",
+        });
       }
 
       if (role && ['teacher', 'student', 'admin'].includes(role)) {

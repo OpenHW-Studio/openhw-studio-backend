@@ -1,0 +1,127 @@
+# OpenHW Studio — School LAN Campus Server Compose Stack
+#
+# Hybrid Cloud-Auth + Local LAN execution:
+#   - Cloud authenticates students/teachers and issues RS256/Ed25519 JWTs.
+#   - This campus server verifies those JWTs offline using the cached Cloud
+#     public key (CAMPUS_CLOUD_PUBLIC_KEY or CAMPUS_JWKS_URL), runs local
+#     compilation/storage via MongoDB, and hosts openhw-gw for low-latency
+#     LAN networking / virtual labs.
+#
+# Quick start:
+#   1. Copy .env.example to .env and set CAMPUS_MODE=true plus
+#      CAMPUS_CLOUD_PUBLIC_KEY (or CAMPUS_JWKS_URL) and SESSION_SECRET.
+#   2. docker compose -f docker-compose.campus.yml up -d
+#
+# See docs/campus-server.md for pairing, key exchange, mDNS, and LAN HTTPS.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mongodb:
+    image: mongo:6.0
+    container_name: openhw-campus-mongodb
+    restart: unless-stopped
+    logging: *default-logging
+    command: ["--wiredTigerCacheSizeGB", "0.5"]
+    ports:
+      # Loopback only — never expose unauthenticated MongoDB on the school LAN.
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - campus_mongodb_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.main
+    image: ${CAMPUS_BACKEND_IMAGE:-openhw-campus-backend:local}
+    container_name: openhw-campus-backend
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    ports:
+      - "${CAMPUS_BACKEND_PORT:-5000}:5000"
+    environment:
+      - PORT=5000
+      - ROLE=single
+      - NODE_ENV=${NODE_ENV:-production}
+      - MONGO_URI=mongodb://mongodb:27017/openhw-studio-campus
+      - SESSION_SECRET=${SESSION_SECRET}
+      - JWT_SECRET=${JWT_SECRET:-}
+      - FRONTEND_URL=${FRONTEND_URL:-https://openhw-studio.fossee.in}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://openhw-studio.fossee.in,http://localhost:5173,http://openhw-campus.local}
+      - ADMIN_EMAILS=${ADMIN_EMAILS:-}
+      # ── Hybrid Cloud-Auth settings ──────────────────────────────
+      - CAMPUS_MODE=${CAMPUS_MODE:-true}
+      - CAMPUS_SERVER_ID=${CAMPUS_SERVER_ID:-school-lan-1}
+      - CAMPUS_CLOUD_PUBLIC_KEY=${CAMPUS_CLOUD_PUBLIC_KEY:-}
+      - CAMPUS_JWKS_URL=${CAMPUS_JWKS_URL:-}
+      - CAMPUS_JWT_ISSUER=${CAMPUS_JWT_ISSUER:-}
+      - CAMPUS_JWT_AUDIENCE=${CAMPUS_JWT_AUDIENCE:-}
+      - CAMPUS_JWKS_TTL_MS=${CAMPUS_JWKS_TTL_MS:-21600000}
+    volumes:
+      - campus_data:/app/data
+    tmpfs:
+      - /app/temp:size=512M
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  openhw-gw:
+    build:
+      context: ../openhw-unified-gateway
+      dockerfile: Dockerfile
+    image: ${CAMPUS_GATEWAY_IMAGE:-openhw-gw:local}
+    container_name: openhw-campus-gateway
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "${CAMPUS_GATEWAY_PORT:-5030}:5030"
+    environment:
+      - PORT=5030
+      - GATEWAY_MODE=lan
+      - FRONTEND_URL=${FRONTEND_URL:-https://openhw-studio.fossee.in}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://openhw-studio.fossee.in,http://localhost:5173,http://openhw-campus.local}
+
+  # Optional: LAN HTTPS reverse proxy (recommended when the frontend is served
+  # over HTTPS to avoid browser mixed-content blocks).
+  #
+  # Uncomment and place a minimal Caddyfile alongside this compose file:
+  #   openhw-campus.local {
+  #     tls internal
+  #     reverse_proxy /gw/* openhw-gw:5030
+  #     reverse_proxy backend:5000
+  #   }
+  #
+  # caddy:
+  #   image: caddy:2-alpine
+  #   container_name: openhw-campus-caddy
+  #   restart: unless-stopped
+  #   depends_on:
+  #     - backend
+  #     - openhw-gw
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - campus_caddy_data:/data
+  #     - campus_caddy_config:/config
+
+volumes:
+  campus_mongodb_data:
+  campus_data:
+  # campus_caddy_data:
+  # campus_caddy_config:

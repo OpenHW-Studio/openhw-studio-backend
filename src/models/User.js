@@ -26,7 +26,10 @@ const userSchema = new mongoose.Schema({
   account_locked_until: { type: Date },
   googleId: { type: String },
   password: { type: String }, // Optional for Google Auth users
-  role: { type: String, enum: ["student", "teacher", "admin", "user"], default: "student" },
+  role: { type: String, enum: ["student", "teacher", "admin", "user", "institute_admin"], default: "student" },
+  instituteId: { type: mongoose.Schema.Types.ObjectId, ref: "Institute", default: null, index: true },
+  instituteOtpHash: { type: String, default: null },
+  instituteOtpExpiresAt: { type: Date, default: null },
   school: { type: String, trim: true },
   classStandard: { type: String, trim: true },
   bio: { type: String, trim: true, maxlength: 500 },

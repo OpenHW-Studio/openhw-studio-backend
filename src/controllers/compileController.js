@@ -20,7 +20,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const ARDUINO_CLI_PATH = process.env.ARDUINO_CLI_PATH || 'arduino-cli';
-const TEMP_DIR = path.resolve(__dirname, '../../temp');
+// COMPILE_TEMP_DIR: point at the persistent data volume in Docker so
+// workspaces (incremental build dirs) and the L2 result cache survive
+// redeploys instead of living on tmpfs (default: <backend>/temp).
+const TEMP_DIR = process.env.COMPILE_TEMP_DIR
+    ? path.resolve(process.env.COMPILE_TEMP_DIR)
+    : path.resolve(__dirname, '../../temp');
 const COMPILE_WORKSPACE_ROOT = path.join(TEMP_DIR, 'compile-workspaces');
 // NOTE: arduino-cli 1.5.1 deprecated --build-cache-path (writes NOTHING when
 // --build-path is explicit — verified). Core/object reuse comes from (a) the
@@ -253,7 +258,7 @@ function clearWorkspaceSources(sketchDir) {
     }
 }
 
-function pruneCompileWorkspaces() {
+function pruneCompileWorkspaces(protectedRoot = '') {
     if (!fs.existsSync(COMPILE_WORKSPACE_ROOT)) return;
 
     let entries = [];
@@ -279,6 +284,7 @@ function pruneCompileWorkspaces() {
     const toDelete = new Set();
 
     entries.forEach((entry, index) => {
+        if (entry.full === protectedRoot || workspaceLocks.has(entry.name)) return;
         const expired = entry.mtimeMs > 0 && (now - entry.mtimeMs) > COMPILE_WORKSPACE_TTL_MS;
         const overflow = index >= COMPILE_WORKSPACE_MAX;
         if (expired || overflow) {
@@ -642,8 +648,6 @@ export const compileArduinoCode = async (req, res) => {
             : { builder: normalizedBuilder, fqbn: targetFqbn, sketch: safeSketchName }
     )).digest('hex');
 
-    pruneCompileWorkspaces();
-
     const validFiles = stableSourceFiles(files);
     const namedIno = validFiles.find((f) => {
         const ext = path.extname(f.name).toLowerCase();
@@ -700,6 +704,7 @@ export const compileArduinoCode = async (req, res) => {
           let sketchFolderName = '';
 
           try {
+              pruneCompileWorkspaces(path.join(COMPILE_WORKSPACE_ROOT, workspaceScopeHash));
               workspace = ensureCompileWorkspace(workspaceScopeHash, safeSketchName);
               sketchDir = workspace.sketchDir;
               buildDir = workspace.buildDir;

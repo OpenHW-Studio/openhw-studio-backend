@@ -118,6 +118,11 @@ router.get(
                 return res.redirect(redirectTarget);
             }
 
+            // Strict portal isolation: institute_admin must use /institute/login.
+            if (user.role === 'institute_admin') {
+                return res.redirect(`${frontendUrl}/institute/login?error=${encodeURIComponent('Please sign in at /institute/login')}`);
+            }
+
             // Strict Role Conflict Enforcement
             if (user.role !== 'admin' && requestedRole && user.role !== requestedRole) {
                 console.warn(`[Google OAuth] Role mismatch: User DB role is "${user.role}", but attempted login from "${requestedRole}" portal.`);
@@ -153,6 +158,7 @@ router.get('/me', protectRoute, (req, res) => {
             name: req.user.name,
             email: req.user.email,
             role: req.user.role,
+            instituteId: req.user.instituteId || null,
             school: req.user.school,
             classStandard: req.user.classStandard,
             bio: req.user.bio,

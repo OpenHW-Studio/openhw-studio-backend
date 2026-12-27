@@ -138,6 +138,13 @@ services:
       # Guest compile abuse guard: per-IP POSTs/min to /api/compile.
       - COMPILE_RATE_LIMIT_PER_MIN=${COMPILE_RATE_LIMIT_PER_MIN:-20}
       - COMPILE_POOL_MB=${COMPILE_POOL_MB:-5120}
+      # Keep build workspaces + L2 result cache on the persistent volume so
+      # redeploys don't cold-start every compile (tmpfs would wipe both).
+      - COMPILE_TEMP_DIR=/app/data/compile-temp
+      # Match the cpus cap above (3.0): jobs > cores only adds thrash.
+      # Raise both together (e.g. cpus 5.0 + COMPILE_JOBS=5) for faster
+      # first compiles when the host has spare capacity.
+      - COMPILE_JOBS=${COMPILE_JOBS:-3}
     volumes:
       - ./persistent-data/data:/app/data
     tmpfs:

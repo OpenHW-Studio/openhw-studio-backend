@@ -110,9 +110,30 @@ const BOARD_DEFINITIONS = Object.freeze([
         costTarget: 'stm32f1',
     },
     {
+        // Arduino UNO R4 (RA4M1, ArduinoCore-renesas). The .bin artifact
+        // is the raw APP image linked at 0x4000 (bootloader occupies
+        // 0x0000-0x3FFF); the frontend runner loads it at APP_BASE.
+        // Compiler image must carry arduino:renesas_uno core 1.6.0
+        // (arduino-cli core install arduino:renesas_uno) — without it
+        // compiles fail at core resolution, not in this registry.
+        id: 'uno-r4',
+        label: 'Arduino UNO R4 (Minima / WiFi)',
+        fqbnMatchers: ['renesas_uno:minima', 'renesas_uno:unor4wifi', 'arduino:renesas_uno'],
+        defaultBuilder: 'arduino-cli',
+        supportedArtifacts: Object.freeze(['bin', 'hex', 'elf', 'map']),
+        defaultArtifacts: Object.freeze(['bin', 'elf']),
+        costTarget: 'stm32f1',
+    },
+    {
         id: 'stm32f4',
         label: 'STM32F4 Discovery',
-        fqbnMatchers: ['stmicroelectronics:stm32:disco', 'disco_f407vg', 'disco_f429zi', ':genf4', 'blackpill_f401', 'blackpill_f411', 'black_f407ve', 'f407', 'f401', 'f411', 'f429'],
+        // 'nucleo_144' / ':genf7' / ':genu5' are the Nucleo-144, GenF7 and
+        // GenU5 board groups from the same STM32 arduino core (mirrors the
+        // 'nucleo_64' token on the stm32f1 entry and ':genf4' here): they
+        // cover e.g. NUCLEO_F767ZI / NUCLEO_F756ZG / NUCLEO_F746ZG,
+        // GENERIC_F765IITX and GENERIC_U585AIIXQ, which carry none of the
+        // f40x/f41x/f42x pnum substrings above. Same builder + artifacts.
+        fqbnMatchers: ['stmicroelectronics:stm32:disco', 'disco_f407vg', 'disco_f429zi', ':genf4', 'blackpill_f401', 'blackpill_f411', 'black_f407ve', 'f407', 'f401', 'f411', 'f429', 'nucleo_144', ':genf7', ':genu5'],
         defaultBuilder: 'arduino-cli',
         supportedArtifacts: Object.freeze(['bin', 'hex', 'elf', 'map']),
         defaultArtifacts: Object.freeze(['bin', 'elf']),

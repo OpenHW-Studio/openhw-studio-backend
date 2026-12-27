@@ -36,6 +36,7 @@ RUN arduino-cli config init && \
     arduino-cli core install rp2040:rp2040 && \
     arduino-cli core install esp32:esp32@3.3.10 && \
     arduino-cli core install STMicroelectronics:stm32 && \
+    arduino-cli core install arduino:renesas_uno && \
     test -f /root/.arduino15/packages/esp32/hardware/esp32/3.3.10/libraries/BLE/src/BLEDevice.h && \
     for bindir in /root/.arduino15/packages/*/tools/*/*/bin; do \
       [ -d "$bindir" ] || continue; \
@@ -51,15 +52,24 @@ RUN arduino-cli config init && \
       done; \
     done && \
     CCACHE_REAL_PATH=$(echo /root/.arduino15/packages/*/tools/*/*/bin.real | tr ' ' ':') && \
-    mkdir -p /tmp/dummy_sketch/dummy_sketch /opt/arduino-core-cache /opt/ccache && \
+    mkdir -p /tmp/dummy_sketch/dummy_sketch /tmp/prewarm-builds /opt/ccache && \
     printf '#include <Wire.h>\n#include <SPI.h>\nvoid setup(){}\nvoid loop(){}\n' > /tmp/dummy_sketch/dummy_sketch/dummy_sketch.ino && \
     for fqbn in \
       arduino:avr:uno \
+      arduino:avr:nano \
+      arduino:avr:leonardo \
+      arduino:avr:mega \
       rp2040:rp2040:rpipico \
       rp2040:rp2040:rpipico2 \
+      arduino:renesas_uno:minima \
+      arduino:renesas_uno:unor4wifi \
       STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8 \
-      STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG; do \
-      CCACHE_NOHASHDIR=1 CCACHE_PATH="$CCACHE_REAL_PATH" CCACHE_DIR=/opt/ccache CCACHE_MAXSIZE=2G arduino-cli compile --fqbn "$fqbn" --build-cache-path /opt/arduino-core-cache --build-property 'compiler.c.elf.extra_flags=-Wl,-Map,{build.path}/{build.project_name}.map' /tmp/dummy_sketch/dummy_sketch || true; \
+      STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F103RB \
+      STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG \
+      STMicroelectronics:stm32:GenF4:pnum=BLACKPILL_F401CC \
+      STMicroelectronics:stm32:GenF4:pnum=BLACKPILL_F411CE \
+      esp32:esp32:esp32p4; do \
+      CCACHE_NOHASHDIR=1 CCACHE_BASEDIR=/app/data/compile-temp/compile-workspaces CCACHE_PATH="$CCACHE_REAL_PATH" CCACHE_DIR=/opt/ccache CCACHE_MAXSIZE=2G arduino-cli compile --fqbn "$fqbn" --build-path "/tmp/prewarm-builds/$(echo "$fqbn" | tr ':' '_')" --build-property 'compiler.c.elf.extra_flags=-Wl,-Map,{build.path}/{build.project_name}.map' /tmp/dummy_sketch/dummy_sketch || true; \
     done && \
     printf '#include <WiFi.h>\n#include <Wire.h>\n#include <SPI.h>\n#include <FS.h>\n#include <SPIFFS.h>\n#include <HTTPClient.h>\n#include <WebServer.h>\n#include <Preferences.h>\nvoid setup(){}\nvoid loop(){}\n' > /tmp/dummy_sketch/dummy_sketch/dummy_sketch.ino && \
     for fqbn in \
@@ -67,7 +77,13 @@ RUN arduino-cli config init && \
       esp32:esp32:esp32s3 \
       esp32:esp32:esp32c3 \
       esp32:esp32:esp32c6; do \
-      CCACHE_NOHASHDIR=1 CCACHE_PATH="$CCACHE_REAL_PATH" CCACHE_DIR=/opt/ccache CCACHE_MAXSIZE=2G arduino-cli compile --fqbn "$fqbn" --build-cache-path /opt/arduino-core-cache --build-property 'compiler.c.elf.extra_flags=-Wl,-Map,{build.path}/{build.project_name}.map' /tmp/dummy_sketch/dummy_sketch; \
+      CCACHE_NOHASHDIR=1 CCACHE_BASEDIR=/app/data/compile-temp/compile-workspaces CCACHE_PATH="$CCACHE_REAL_PATH" CCACHE_DIR=/opt/ccache CCACHE_MAXSIZE=2G arduino-cli compile --fqbn "$fqbn" --build-path "/tmp/prewarm-builds/$(echo "$fqbn" | tr ':' '_')" --build-property 'compiler.c.elf.extra_flags=-Wl,-Map,{build.path}/{build.project_name}.map' /tmp/dummy_sketch/dummy_sketch; \
+    done && \
+    for fqbn in \
+      esp32:esp32:esp32c5 \
+      esp32:esp32:esp32s2 \
+      esp32:esp32:esp32h2; do \
+      CCACHE_NOHASHDIR=1 CCACHE_BASEDIR=/app/data/compile-temp/compile-workspaces CCACHE_PATH="$CCACHE_REAL_PATH" CCACHE_DIR=/opt/ccache CCACHE_MAXSIZE=2G arduino-cli compile --fqbn "$fqbn" --build-path "/tmp/prewarm-builds/$(echo "$fqbn" | tr ':' '_')" --build-property 'compiler.c.elf.extra_flags=-Wl,-Map,{build.path}/{build.project_name}.map' /tmp/dummy_sketch/dummy_sketch || true; \
     done && \
     rm -rf /tmp/dummy_sketch && \
     rm -rf /root/.arduino15/staging/*
@@ -98,5 +114,5 @@ EXPOSE 5001
 ENV PORT=5001
 ENV ROLE=compiler
 
-CMD ["sh", "-c", "if [ -d /opt/ccache ] && [ ! -f /app/data/ccache/.prewarmed_v2 ]; then mkdir -p /app/data/ccache && cp -rn /opt/ccache/. /app/data/ccache/ && touch /app/data/ccache/.prewarmed_v2; fi && exec npm start"]
+CMD ["sh", "-c", "if [ -d /opt/ccache ] && [ ! -f /app/data/ccache/.prewarmed_v3 ]; then mkdir -p /app/data/ccache && cp -rn /opt/ccache/. /app/data/ccache/ && touch /app/data/ccache/.prewarmed_v3; fi && echo \"[compiler-worker] ccache ready: $(du -sh /app/data/ccache 2>/dev/null | cut -f1) at /app/data/ccache\" && exec npm start"]
 # Trigger compiler-worker rebuild

@@ -1,0 +1,77 @@
+{
+  "firmware": [
+    {
+      "id": "flipper-zero",
+      "boardType": "openhw-flipper-zero",
+      "name": "Flipper Zero Official 1.5.1",
+      "description": "Flipper Zero Official Firmware 1.5.1 (f7 / STM32WB55RG)",
+      "sizeBytes": 771284,
+      "format": "bin",
+      "file": "flipper-z-f7-full-1.5.1.bin"
+    },
+    {
+      "id": "flipper-momentum",
+      "boardType": "openhw-flipper-zero",
+      "name": "Flipper Zero — Momentum",
+      "description": "Momentum custom firmware for Flipper Zero (f7 / STM32WB55RG)",
+      "sizeBytes": 876900,
+      "format": "bin",
+      "file": "flipper_momentum.bin"
+    },
+    {
+      "id": "flipper-unleashed",
+      "boardType": "openhw-flipper-zero",
+      "name": "Flipper Zero — Unleashed",
+      "description": "Unleashed custom firmware for Flipper Zero (f7 / STM32WB55RG)",
+      "sizeBytes": 877704,
+      "format": "bin",
+      "file": "flipper_unleashed.bin"
+    },
+    {
+      "id": "flipper-rogue",
+      "boardType": "openhw-flipper-zero",
+      "name": "Flipper Zero — RogueMaster",
+      "description": "RogueMaster custom firmware for Flipper Zero (f7 / STM32WB55RG)",
+      "sizeBytes": 841008,
+      "format": "bin",
+      "file": "flipper_rogue.bin"
+    },
+    {
+      "id": "flipper-sd",
+      "boardType": "openhw-flipper-zero-sd",
+      "name": "Flipper Zero microSD FAT16 Image (Apps + Assets)",
+      "description": "16 MB FAT16 SD card image with official Flipper Zero apps, assets, Manifest, dolphin, infrared, lfrfid, nfc, subghz, and badusb directories",
+      "sizeBytes": 16777216,
+      "format": "img",
+      "file": "flipper_sd.img"
+    },
+    {
+      "id": "flipper-momentum-sd",
+      "boardType": "openhw-flipper-zero-sd",
+      "name": "Flipper Zero Momentum mntm-012 microSD FAT16 Image",
+      "description": "32 MB FAT16 SD card image with Momentum mntm-012 apps, apps_data, asset_packs, dolphin animations, Manifest, infrared, lfrfid, nfc, subghz, badusb, wav_player, and fuzzer resources",
+      "sizeBytes": 33554432,
+      "format": "img",
+      "file": "flipper_momentum_sd.img"
+    },
+    {
+      "id": "esp32mosaico",
+      "boardType": "openhw-esp32mosaico",
+      "name": "ESP-Mosaico Vibe Mode Factory Firmware",
+      "description": "Official ESP-Mosaico (ESP32-S31) Vibe Mode factory firmware (480x480 QSPI CO5300 AMOLED + touch + AI button)",
+      "sizeBytes": 1882864,
+      "format": "bin",
+      "file": "esp32mosaico-factory.bin"
+    },
+    {
+      "id": "esp32mosaico-tactility",
+      "boardType": "openhw-esp32mosaico",
+      "name": "Tactility OS v0.8.0 (ESP-Mosaico)",
+      "description": "Tactility Project v0.8.0 prebuilt merged firmware for ESP-Mosaico (ESP32-S31, LVGL GUI + app launcher, includes data partition)",
+      "sizeBytes": 16711680,
+      "format": "bin",
+      "file": "esp32mosaico-tactility-0.8.0.bin"
+    }
+  ]
+}
+
