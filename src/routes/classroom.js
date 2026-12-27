@@ -9,6 +9,7 @@ import {
   getClassroomStudents,
   removeClassroomStudent,
   updateClassroom,
+  updateClassroomCampus,
   createAssignment,
   updateAssignment,
   getAssignmentSubmissions,
@@ -83,6 +84,7 @@ router.post("/:classId/adventure-maps/unassign", protectRoute, unassignAdventure
 
 router.get("/:classId", protectRoute, getClassroomById);
 router.put("/:classId", protectRoute, updateClassroom);
+router.patch("/:classId/campus", protectRoute, updateClassroomCampus);
 router.delete("/:classId", protectRoute, deleteClassroom);
 
 export default router;

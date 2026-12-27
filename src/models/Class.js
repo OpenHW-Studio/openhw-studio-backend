@@ -9,7 +9,12 @@ const classSchema = new mongoose.Schema({
   students: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   assignments: [{ type: mongoose.Schema.Types.ObjectId, ref: "Assignment" }],
   notices: [{ type: mongoose.Schema.Types.ObjectId, ref: "Notice" }],
-  assignedAdventureMaps: [{ type: mongoose.Schema.Types.ObjectId, ref: "AdventureMap" }]
+  assignedAdventureMaps: [{ type: mongoose.Schema.Types.ObjectId, ref: "AdventureMap" }],
+  // ── Hybrid Cloud-Auth + School LAN Campus Server fields ────────────────
+  lanServerUrl: { type: String, trim: true, default: "" },
+  campusBoxId: { type: String, trim: true, default: "" },
+  campusJoinCode: { type: String, trim: true, default: "", index: true, sparse: true },
+  campusLastSeenAt: { type: Date, default: null },
 }, { timestamps: true });
 
 export default mongoose.model("Class", classSchema);
