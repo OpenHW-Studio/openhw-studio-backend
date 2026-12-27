@@ -15,6 +15,8 @@ import bugReportRouter from './bugReportRoutes.js'
 import certificateRouter from './certificateRoutes.js';
 import firmwareRoutes from './firmwareRoutes.js';
 import campusRoutes from './campus.js';
+import instituteRoutes from './institute.js';
+import { createInstitute } from '../controllers/instituteController.js';
 
 import { requireAdmin } from '../middleware/authorization.js';
 import { createSharedSimulation, getSharedSimulation } from '../controllers/sharedSimulationController.js';
@@ -156,6 +158,8 @@ router.use('/adventure-maps', adventureMapsRouter);
 router.use('/certificates', certificateRouter);
 router.use('/firmware', firmwareRoutes);
 router.use('/campus', campusRoutes);
+router.use('/institute', instituteRoutes);
+router.post('/admin/institutes', protectRoute, requireAdmin, createInstitute);
 
 // Public System Status (for landing page)
 router.get('/public/system-status', getPublicSystemStatus);

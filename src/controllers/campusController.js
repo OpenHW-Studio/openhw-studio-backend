@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import Class from '../models/Class.js';
+import Institute from '../models/Institute.js';
 import { isCampusMode } from '../utils/campusAuth.js';
 import {
   normalizeCampusJoinCode,
@@ -40,20 +41,41 @@ export const resolveCampusCode = async (req, res) => {
     }
 
     const classroom = await Class.findOne({ campusJoinCode: code })
+      .populate('instituteId', 'name lanServerUrl campusBoxId campusLastSeenAt')
+      .select('name lanServerUrl campusBoxId campusJoinCode campusLastSeenAt instituteId')
+      .lean();
+
+    if (classroom) {
+      const effectiveUrl = classroom.lanServerUrl || classroom.instituteId?.lanServerUrl || '';
+      if (effectiveUrl) {
+        return res.status(200).json({
+          lanServerUrl: effectiveUrl,
+          classroomName: classroom.name,
+          instituteName: classroom.instituteId?.name || null,
+          campusBoxId: classroom.campusBoxId || classroom.instituteId?.campusBoxId || null,
+          campusJoinCode: classroom.campusJoinCode,
+          campusLastSeenAt: classroom.campusLastSeenAt || classroom.instituteId?.campusLastSeenAt || null,
+        });
+      }
+    }
+
+    // Fallback: resolve institute-level 6-digit join code
+    const institute = await Institute.findOne({ campusJoinCode: code })
       .select('name lanServerUrl campusBoxId campusJoinCode campusLastSeenAt')
       .lean();
 
-    if (!classroom || !classroom.lanServerUrl) {
-      return res.status(404).json({ message: 'No active school server found for that code.' });
+    if (institute && institute.lanServerUrl) {
+      return res.status(200).json({
+        lanServerUrl: institute.lanServerUrl,
+        classroomName: null,
+        instituteName: institute.name,
+        campusBoxId: institute.campusBoxId || null,
+        campusJoinCode: institute.campusJoinCode,
+        campusLastSeenAt: institute.campusLastSeenAt || null,
+      });
     }
 
-    return res.status(200).json({
-      lanServerUrl: classroom.lanServerUrl,
-      classroomName: classroom.name,
-      campusBoxId: classroom.campusBoxId || null,
-      campusJoinCode: classroom.campusJoinCode,
-      campusLastSeenAt: classroom.campusLastSeenAt || null,
-    });
+    return res.status(404).json({ message: 'No active school server found for that code.' });
   } catch (error) {
     return res.status(500).json({
       message: 'Failed to resolve campus join code.',
@@ -112,6 +134,30 @@ export const postCampusHeartbeat = async (req, res) => {
 
       const classroom = await Class.findOne(query);
       if (!classroom) {
+        // Fallback: allow Institute-level Campus Box heartbeat
+        const instQuery = campusJoinCode
+          ? { campusJoinCode }
+          : campusBoxId
+            ? { campusBoxId }
+            : null;
+        if (instQuery && usedSyncToken) {
+          const institute = await Institute.findOne(instQuery);
+          if (institute) {
+            institute.lanServerUrl = lanServerUrl;
+            institute.campusLastSeenAt = new Date();
+            if (campusBoxId) institute.campusBoxId = campusBoxId;
+            if (campusJoinCode) institute.campusJoinCode = campusJoinCode;
+            await institute.save();
+            return res.status(200).json({
+              ok: true,
+              instituteId: institute._id,
+              lanServerUrl: institute.lanServerUrl,
+              campusBoxId: institute.campusBoxId || null,
+              campusJoinCode: institute.campusJoinCode || null,
+              campusLastSeenAt: institute.campusLastSeenAt,
+            });
+          }
+        }
         return res.status(404).json({ message: 'Matching classroom not found.' });
       }
 
