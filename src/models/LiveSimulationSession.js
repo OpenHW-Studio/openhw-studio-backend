@@ -17,6 +17,18 @@ const liveParticipantSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const liveChatMessageSchema = new mongoose.Schema(
+  {
+    id: { type: String, required: true },
+    userId: { type: String, required: true },
+    userName: { type: String, required: true },
+    role: { type: String, enum: ["teacher", "student", "viewer"], default: "student" },
+    text: { type: String, required: true, maxlength: 500 },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { _id: false },
+);
+
 const liveSimulationSessionSchema = new mongoose.Schema(
   {
     sessionCode: { type: String, required: true, unique: true, index: true },
@@ -24,10 +36,13 @@ const liveSimulationSessionSchema = new mongoose.Schema(
     className: { type: String, trim: true, default: "Live Class" },
     teacherId: { type: String, required: true, index: true },
     teacherName: { type: String, trim: true, default: "Teacher" },
+    status: { type: String, enum: ["active", "ended"], default: "active", index: true },
+    endedAt: { type: Date, default: null },
     studentIds: { type: [String], default: [] },
     studentRoster: { type: [liveParticipantSchema], default: [] },
     editorStudentIds: { type: [String], default: [] },
     pendingEditRequests: { type: [liveEditRequestSchema], default: [] },
+    chatMessages: { type: [liveChatMessageSchema], default: [] },
     snapshot: {
       type: mongoose.Schema.Types.Mixed,
       default: {},

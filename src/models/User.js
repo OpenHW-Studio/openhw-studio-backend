@@ -31,6 +31,7 @@ const userSchema = new mongoose.Schema({
   classStandard: { type: String, trim: true },
   bio: { type: String, trim: true, maxlength: 500 },
   image: { type: String, trim: true },
+  lastProfilePhotoUploadAt: { type: Date, default: null },
   classes: [{ type: mongoose.Schema.Types.ObjectId, ref: "Class" }],
   points: { type: Number, default: 0 },
   coins: { type: Number, default: 0 },

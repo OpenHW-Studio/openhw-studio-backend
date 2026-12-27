@@ -1,7 +1,10 @@
 import argon2 from "argon2";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
 import User from "../models/User.js";
+import { classroomAssetsRoot } from "../middleware/classroomUpload.js";
 import BlockedEmail from "../models/BlockedEmail.js";
 import sendEmail from "../utils/sendEmail.js";
 import { buildWelcomeOnboardingEmail } from "../utils/userEmailTemplates.js";
@@ -443,6 +446,24 @@ const updateUserProfile = async (req, res) => {
     // Prevent privilege escalation — only an admin can grant admin role
     if (updates.role === "admin" && req.user.role !== "admin") {
       return res.status(403).json({ message: "Not authorised to assign admin role" });
+    }
+
+    if (
+      Object.prototype.hasOwnProperty.call(updates, "image") &&
+      updates.image !== req.user.image &&
+      typeof req.user.image === "string"
+    ) {
+      const marker = "/uploads/classroom/";
+      const idx = req.user.image.indexOf(marker);
+      if (idx !== -1) {
+        const relPath = req.user.image.slice(idx + marker.length);
+        if (relPath.startsWith("profiles/")) {
+          const oldFilePath = path.resolve(classroomAssetsRoot, relPath);
+          if (oldFilePath.startsWith(path.resolve(classroomAssetsRoot))) {
+            fs.promises.unlink(oldFilePath).catch(() => {});
+          }
+        }
+      }
     }
 
     const updatedUser = await User.findByIdAndUpdate(req.user._id, updates, {

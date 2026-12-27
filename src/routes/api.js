@@ -16,7 +16,12 @@ import certificateRouter from './certificateRoutes.js';
 
 import { requireAdmin } from '../middleware/authorization.js';
 import { createSharedSimulation, getSharedSimulation } from '../controllers/sharedSimulationController.js';
-import { createLiveSimulation, getLiveSimulation } from '../controllers/liveSimulationController.js';
+import {
+  createLiveSimulation,
+  endLiveSimulation,
+  getActiveClassLiveSimulation,
+  getLiveSimulation,
+} from '../controllers/liveSimulationController.js';
 import {
   getUsers,
   getUserById,
@@ -113,6 +118,8 @@ router.delete('/admin/users/:id', protectRoute, requireAdmin, deleteUserPermanen
 router.post('/simulations/share', protectRoute, createSharedSimulation);
 router.get('/simulations/share/:shareId', getSharedSimulation);
 router.post('/live-simulations', protectRoute, createLiveSimulation);
+router.get('/live-simulations/class/:classId/active', protectRoute, getActiveClassLiveSimulation);
+router.post('/live-simulations/:sessionCode/end', protectRoute, endLiveSimulation);
 router.get('/live-simulations/:sessionCode', protectRoute, getLiveSimulation);
 
 import { runAutofixController } from '../controllers/autofixController.js';
