@@ -204,6 +204,12 @@ export const requireInstituteAdmin = (req, res, next) => {
       message: "Institute admin access required. Please sign in at /institute/login",
     });
   }
+  if (req.user.isBlocked || req.user.status === "blocked" || req.user.status === "suspended") {
+    return res.status(403).json({
+      success: false,
+      message: "This institute admin account is disabled.",
+    });
+  }
   return next();
 };
 

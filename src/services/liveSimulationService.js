@@ -687,6 +687,7 @@ export async function registerLiveSimulationWebSocket(httpServer) {
       ws.on("message", async (rawPayload) => {
         try {
           const payload = JSON.parse(String(rawPayload || "{}"));
+          if (!payload || typeof payload !== "object") return;
           if (payload.type === "teacher:sync" || payload.type === "student:sync" || payload.type === "state_update") {
             const existingSession = await getLiveSimulationSession(sessionCode);
             if (!existingSession) return;

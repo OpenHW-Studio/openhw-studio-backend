@@ -8,6 +8,7 @@
  */
 
 import cron from 'node-cron';
+import mongoose from 'mongoose';
 import User from '../models/User.js';
 import UserProgress from '../models/UserProgress.js';
 import Otp from '../models/Otp.js';
@@ -145,6 +146,10 @@ async function purgeExpiredAccount(user) {
  * Main worker routine — runs 1-day reminder checks and purges expired accounts.
  */
 async function runPurgeJob() {
+  if (mongoose.connection.readyState !== 1) {
+    console.warn('[AccountPurge] Skipping run — MongoDB is not connected.');
+    return;
+  }
   console.log('[AccountPurge] Running scheduled account purge and reminder check...');
   try {
     // 1. Process 1-day reminders

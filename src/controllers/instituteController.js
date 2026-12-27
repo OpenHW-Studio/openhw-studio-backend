@@ -76,6 +76,16 @@ async function sendInstituteOtpChallenge(user, res) {
   });
 }
 
+function sendControllerError(res, fallbackMessage, error) {
+  if (error?.code === 11000) {
+    return res.status(409).json({ message: 'A record with that unique value already exists.' });
+  }
+  if (error?.name === 'CastError') {
+    return res.status(400).json({ message: 'Invalid identifier format.' });
+  }
+  return res.status(500).json({ message: fallbackMessage, error: error.message });
+}
+
 function sanitizeUser(u) {
   if (!u) return null;
   return {
@@ -251,7 +261,7 @@ export const createInstitute = async (req, res) => {
       admin: sanitizeUser(adminUser),
     });
   } catch (error) {
-    return res.status(500).json({ message: 'Failed to create institute.', error: error.message });
+    return sendControllerError(res, 'Failed to create institute.', error);
   }
 };
 
@@ -404,7 +414,7 @@ export const createInstituteTeacher = async (req, res) => {
 
     return res.status(201).json({ teacher: sanitizeUser(teacher) });
   } catch (error) {
-    return res.status(500).json({ message: 'Failed to add teacher.', error: error.message });
+    return sendControllerError(res, 'Failed to add teacher.', error);
   }
 };
 
@@ -763,7 +773,7 @@ export const addAdminInstituteManager = async (req, res) => {
     if (result.status !== 201) return res.status(result.status).json({ message: result.message });
     return res.status(201).json({ manager: result.user });
   } catch (error) {
-    return res.status(500).json({ message: 'Failed to add manager.', error: error.message });
+    return sendControllerError(res, 'Failed to add manager.', error);
   }
 };
 
@@ -784,7 +794,7 @@ export const addAdminInstituteTeacher = async (req, res) => {
     if (result.status !== 201) return res.status(result.status).json({ message: result.message });
     return res.status(201).json({ teacher: result.user });
   } catch (error) {
-    return res.status(500).json({ message: 'Failed to add teacher.', error: error.message });
+    return sendControllerError(res, 'Failed to add teacher.', error);
   }
 };
 
@@ -806,7 +816,7 @@ export const addAdminInstituteStudent = async (req, res) => {
     if (result.status !== 201) return res.status(result.status).json({ message: result.message });
     return res.status(201).json({ student: result.user });
   } catch (error) {
-    return res.status(500).json({ message: 'Failed to add student.', error: error.message });
+    return sendControllerError(res, 'Failed to add student.', error);
   }
 };
 
@@ -903,7 +913,7 @@ export const patchAdminInstituteNode = async (req, res) => {
 
     return res.status(400).json({ message: `Unsupported nodeType: ${nodeType}` });
   } catch (error) {
-    return res.status(500).json({ message: 'Failed to update node.', error: error.message });
+    return sendControllerError(res, 'Failed to update node.', error);
   }
 };
 
