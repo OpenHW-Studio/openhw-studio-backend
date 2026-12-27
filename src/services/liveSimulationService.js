@@ -6,20 +6,167 @@ import User from "../models/User.js";
 
 
 const LIVE_SESSION_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const WS_HEARTBEAT_INTERVAL_MS = 25000;
 const sessionsByCode = new Map();
 const sessionClients = new Map();
+const VALID_SIM_ACTIONS = new Set(["start", "stop", "pause", "reset"]);
 
-const normalizeSnapshot = (payload = {}) => ({
-  name: String(payload.name || "Live Simulation").trim() || "Live Simulation",
-  board: payload.board || "arduino_uno",
-  components: Array.isArray(payload.components) ? payload.components : [],
-  connections: Array.isArray(payload.connections) ? payload.connections : [],
-  code: typeof payload.code === "string" ? payload.code : "",
-  projectFiles: Array.isArray(payload.projectFiles) ? payload.projectFiles : [],
-  openCodeTabs: Array.isArray(payload.openCodeTabs) ? payload.openCodeTabs : [],
-  activeCodeFileId:
-    typeof payload.activeCodeFileId === "string" ? payload.activeCodeFileId : "",
-});
+export const normalizeSimulationState = (input = {}, fallback = null) => {
+  const base = fallback || {
+    isRunning: false,
+    isPaused: false,
+    action: "stop",
+    simState: "stopped",
+    updatedAt: null,
+    updatedBy: "",
+    updatedByRole: "",
+  };
+  if (!input || typeof input !== "object") return { ...base };
+
+  const rawAction = String(input.action || "").trim().toLowerCase();
+  const action = VALID_SIM_ACTIONS.has(rawAction) ? rawAction : base.action || "stop";
+
+  let isRunning = typeof input.isRunning === "boolean" ? input.isRunning : base.isRunning;
+  let isPaused = typeof input.isPaused === "boolean" ? input.isPaused : base.isPaused;
+  let simState = typeof input.simState === "string" && input.simState.trim()
+    ? input.simState.trim().toLowerCase()
+    : base.simState;
+
+  if (rawAction === "start") {
+    isRunning = true;
+    isPaused = false;
+    simState = "running";
+  } else if (rawAction === "pause") {
+    isRunning = false;
+    isPaused = true;
+    simState = "paused";
+  } else if (rawAction === "stop" || rawAction === "reset") {
+    isRunning = false;
+    isPaused = false;
+    simState = rawAction === "reset" ? "reset" : "stopped";
+  }
+
+  return {
+    isRunning: Boolean(isRunning),
+    isPaused: Boolean(isPaused),
+    action,
+    simState: simState || (isRunning ? "running" : isPaused ? "paused" : "stopped"),
+    updatedAt: input.updatedAt ? new Date(input.updatedAt).toISOString() : base.updatedAt,
+    updatedBy: typeof input.updatedBy === "string" ? input.updatedBy : base.updatedBy || "",
+    updatedByRole: typeof input.updatedByRole === "string" ? input.updatedByRole : base.updatedByRole || "",
+  };
+};
+
+const normalizeSnapshot = (payload = {}, fallbackSimState = null) => {
+  const simulationState = normalizeSimulationState(payload.simulationState, fallbackSimState);
+  return {
+    name: String(payload.name || "Live Simulation").trim() || "Live Simulation",
+    board: payload.board || "arduino_uno",
+    components: Array.isArray(payload.components) ? payload.components : [],
+    connections: Array.isArray(payload.connections) ? payload.connections : [],
+    code: typeof payload.code === "string" ? payload.code : "",
+    projectFiles: Array.isArray(payload.projectFiles) ? payload.projectFiles : [],
+    openCodeTabs: Array.isArray(payload.openCodeTabs) ? payload.openCodeTabs : [],
+    activeCodeFileId:
+      typeof payload.activeCodeFileId === "string" ? payload.activeCodeFileId : "",
+    simulationState,
+  };
+};
+
+/**
+ * Pure helper to determine whether a closing socket should be removed from a
+ * session room without clobbering a newer replacement socket for the same user.
+ */
+export const shouldRemoveSocketOnClose = (activeSet, closingSocket) => {
+  if (!activeSet || !closingSocket) return false;
+  return activeSet.has(closingSocket);
+};
+
+/**
+ * Pure helper to replace any stale socket belonging to the same `userId` in a
+ * session room so a reconnecting user never gets double-counted or raced out
+ * when the old socket's `close` event fires later.
+ */
+export const replaceUserSocketInRoom = (activeSet, newSocket) => {
+  if (!activeSet || !newSocket) return [];
+  const userId = String(newSocket?.liveMeta?.userId || "").trim();
+  const replaced = [];
+  if (userId) {
+    for (const existing of activeSet) {
+      if (existing !== newSocket && String(existing?.liveMeta?.userId || "").trim() === userId) {
+        activeSet.delete(existing);
+        replaced.push(existing);
+      }
+    }
+  }
+  activeSet.add(newSocket);
+  return replaced;
+};
+
+/**
+ * Pure permission check for editing/controlling a live simulation session.
+ */
+export const canActorControlSession = ({ role = "", userId = "" } = {}, session = null) => {
+  const normalizedRole = String(role || "").trim().toLowerCase();
+  const normalizedUserId = String(userId || "").trim();
+  if (normalizedRole === "teacher" || normalizedRole === "admin") return true;
+  if (normalizedRole !== "student" || !normalizedUserId) return false;
+  return Boolean(session?.editorStudentIds?.has?.(normalizedUserId));
+};
+
+/**
+ * Apply a `simulation_control` message to a session object (pure except mutating
+ * the session's `simulationState`, `snapshot.simulationState`, and `updatedAt`).
+ */
+export const applySimulationControl = (session, payload = {}, actor = {}) => {
+  if (!session) return { ok: false, reason: "Session not found" };
+  if (!canActorControlSession(actor, session)) {
+    return { ok: false, reason: "Forbidden" };
+  }
+
+  const rawAction = String(payload.action || "").trim().toLowerCase();
+  if (rawAction && !VALID_SIM_ACTIONS.has(rawAction)) {
+    return { ok: false, reason: `Unsupported simulation action: ${rawAction}` };
+  }
+
+  const nowIso = new Date().toISOString();
+  const nextState = normalizeSimulationState(
+    {
+      action: rawAction || (payload.isRunning ? "start" : payload.isPaused ? "pause" : "stop"),
+      isRunning: payload.isRunning,
+      isPaused: payload.isPaused,
+      simState: payload.simState,
+      updatedAt: nowIso,
+      updatedBy: String(actor.userId || ""),
+      updatedByRole: String(actor.role || ""),
+    },
+    session.simulationState || session.snapshot?.simulationState,
+  );
+
+  session.simulationState = nextState;
+  session.snapshot = {
+    ...(session.snapshot || {}),
+    simulationState: nextState,
+  };
+  session.updatedAt = new Date(nowIso);
+
+  return {
+    ok: true,
+    simulationState: nextState,
+    event: {
+      type: "simulation_control",
+      action: nextState.action,
+      isRunning: nextState.isRunning,
+      isPaused: nextState.isPaused,
+      simState: nextState.simState,
+      simulationState: nextState,
+      timestamp: nowIso,
+      actorRole: nextState.updatedByRole,
+      senderId: String(actor.userId || ""),
+      sourceClientId: payload.sourceClientId || null,
+    },
+  };
+};
 
 const toUserId = (user) => String(user?._id || user?.id || "").trim();
 
@@ -77,6 +224,9 @@ const hydrateSession = (record) => {
   if (!record) return null;
 
   const rosterEntries = Array.isArray(record.studentRoster) ? record.studentRoster : [];
+  const simulationState = normalizeSimulationState(
+    record.simulationState || record.snapshot?.simulationState,
+  );
   return {
     sessionCode: String(record.sessionCode || "").trim().toUpperCase(),
     classId: String(record.classId || ""),
@@ -98,7 +248,8 @@ const hydrateSession = (record) => {
         },
       ]),
     ),
-    snapshot: normalizeSnapshot(record.snapshot),
+    simulationState,
+    snapshot: normalizeSnapshot(record.snapshot, simulationState),
     createdAt: record.createdAt ? new Date(record.createdAt) : new Date(),
     updatedAt: record.updatedAt ? new Date(record.updatedAt) : new Date(),
   };
@@ -165,7 +316,8 @@ const persistLiveSimulationSession = async (session) => {
         userName: entry.userName,
         requestedAt: entry.requestedAt || new Date().toISOString(),
       })),
-      snapshot: normalizeSnapshot(session.snapshot),
+      snapshot: normalizeSnapshot(session.snapshot, session.simulationState),
+      simulationState: normalizeSimulationState(session.simulationState, session.snapshot?.simulationState),
       updatedAt: session.updatedAt || new Date(),
     },
     { upsert: true, new: true, setDefaultsOnInsert: true },
@@ -233,15 +385,11 @@ const broadcastSessionUpdate = (sessionCode, payload, exceptSocket = null) => {
   });
 };
 
-const canSocketEditSession = (socket, session) => {
-  const role = socket?.liveMeta?.role || "";
-  const userId = String(socket?.liveMeta?.userId || "").trim();
-
-  if (role === "teacher" || role === "admin") return true;
-  if (role !== "student" || !userId) return false;
-
-  return session?.editorStudentIds?.has?.(userId) || false;
-};
+const canSocketEditSession = (socket, session) =>
+  canActorControlSession(
+    { role: socket?.liveMeta?.role, userId: socket?.liveMeta?.userId },
+    session,
+  );
 
 const parseCookieToken = (cookieHeader = "") => {
   if (!cookieHeader) return null;
@@ -269,6 +417,10 @@ const resolveSocketUser = async (request) => {
   const user = await User.findById(decoded.id).select("-password").lean();
   if (!user) {
     throw new Error("Unauthorized: User not found");
+  }
+  // Honor the role encoded in the JWT (e.g. admin acting as teacher/student)
+  if (decoded.role) {
+    user.role = decoded.role;
   }
 
   return user;
@@ -370,6 +522,7 @@ export const createLiveSimulationSession = async ({ classId, teacher, snapshot }
   }
 
 
+  const initialSimState = normalizeSimulationState(snapshot?.simulationState);
   const nextSession = {
     sessionCode,
     classId: String(classroom._id),
@@ -382,7 +535,8 @@ export const createLiveSimulationSession = async ({ classId, teacher, snapshot }
     ),
     editorStudentIds: new Set(),
     pendingEditRequests: new Map(),
-    snapshot: normalizeSnapshot(snapshot),
+    simulationState: initialSimState,
+    snapshot: normalizeSnapshot(snapshot, initialSimState),
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -403,7 +557,8 @@ export const serializeLiveSimulationSession = async (sessionCode) => {
     teacherName: session.teacherName,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
-    snapshot: session.snapshot,
+    simulationState: normalizeSimulationState(session.simulationState, session.snapshot?.simulationState),
+    snapshot: normalizeSnapshot(session.snapshot, session.simulationState),
     participantCounts: buildParticipantCounts(session.sessionCode),
     permissions: serializePermissionState(session),
   };
@@ -418,6 +573,33 @@ export async function registerLiveSimulationWebSocket(httpServer) {
     }
 
     const liveWss = new WebSocketServer({ noServer: true });
+
+    // Server-side ping/pong heartbeat so reverse proxies and browsers do not
+    // drop idle classroom meeting sockets, while dead half-open sockets are
+    // cleanly pruned.
+    const heartbeatTimer = setInterval(() => {
+      liveWss.clients.forEach((client) => {
+        if (client.isAlive === false) {
+          try {
+            client.terminate();
+          } catch (_) {
+            /* ignore */
+          }
+          return;
+        }
+        client.isAlive = false;
+        try {
+          client.ping();
+        } catch (_) {
+          /* ignore */
+        }
+      });
+    }, WS_HEARTBEAT_INTERVAL_MS);
+    if (typeof heartbeatTimer.unref === "function") heartbeatTimer.unref();
+
+    liveWss.on("close", () => {
+      clearInterval(heartbeatTimer);
+    });
 
     httpServer.on("upgrade", (request, socket, head) => {
       const url = new URL(request.url, "http://localhost");
@@ -478,8 +660,22 @@ export async function registerLiveSimulationWebSocket(httpServer) {
     liveWss.on("connection", async (ws, _request, { session }) => {
       const sessionCode = session.sessionCode;
       const sessionSet = getClientsForSession(sessionCode);
-      sessionSet.add(ws);
+      ws.isAlive = true;
+      ws.on("pong", () => {
+        ws.isAlive = true;
+      });
+
+      // Replace any stale socket for the same userId without closing the room
+      // or letting the old socket's `close` event race-remove this new socket.
+      const replacedSockets = replaceUserSocketInRoom(sessionSet, ws);
       sessionClients.set(sessionCode, sessionSet);
+      for (const stale of replacedSockets) {
+        try {
+          stale.close(4000, "Replaced by newer connection");
+        } catch (_) {
+          /* ignore */
+        }
+      }
 
       sendJson(ws, {
         type: "session:welcome",
@@ -491,7 +687,7 @@ export async function registerLiveSimulationWebSocket(httpServer) {
       ws.on("message", async (rawPayload) => {
         try {
           const payload = JSON.parse(String(rawPayload || "{}"));
-          if (payload.type === "teacher:sync" || payload.type === "student:sync") {
+          if (payload.type === "teacher:sync" || payload.type === "student:sync" || payload.type === "state_update") {
             const existingSession = await getLiveSimulationSession(sessionCode);
             if (!existingSession) return;
 
@@ -502,7 +698,10 @@ export async function registerLiveSimulationWebSocket(httpServer) {
               return;
             }
 
-            existingSession.snapshot = normalizeSnapshot(payload.snapshot);
+            existingSession.snapshot = normalizeSnapshot(
+              payload.snapshot,
+              existingSession.simulationState,
+            );
             existingSession.updatedAt = new Date();
             queueSessionSave(sessionCode);
 
@@ -511,13 +710,29 @@ export async function registerLiveSimulationWebSocket(httpServer) {
               {
                 type: "session:update",
                 snapshot: existingSession.snapshot,
+                simulationState: existingSession.simulationState,
                 updatedAt: existingSession.updatedAt,
                 sourceRole: ws.liveMeta?.role || "teacher",
                 sourceUserId: String(ws.liveMeta?.userId || ""),
+                sourceClientId: payload.sourceClientId || null,
               },
               ws,
             );
             broadcastParticipantCounts(sessionCode);
+          }
+
+          if (payload.type === "simulation_control") {
+            const existingSession = await getLiveSimulationSession(sessionCode);
+            if (!existingSession) return;
+
+            const result = applySimulationControl(existingSession, payload, {
+              role: ws.liveMeta?.role,
+              userId: ws.liveMeta?.userId,
+            });
+            if (!result.ok) return;
+
+            queueSessionSave(sessionCode);
+            broadcastSessionUpdate(sessionCode, result.event, ws);
           }
 
           if (payload.type === "student:request-edit") {
@@ -601,6 +816,7 @@ export async function registerLiveSimulationWebSocket(httpServer) {
           }
 
           if (payload.type === "session:ping") {
+            ws.isAlive = true;
             sendJson(ws, { type: "session:pong", ts: Date.now() });
           }
         } catch (error) {
@@ -610,6 +826,11 @@ export async function registerLiveSimulationWebSocket(httpServer) {
 
       ws.on("close", () => {
         const activeSet = getClientsForSession(sessionCode);
+        // Guard against stale replaced sockets removing the newer socket or
+        // spuriously broadcasting a leave count.
+        if (!shouldRemoveSocketOnClose(activeSet, ws)) {
+          return;
+        }
         activeSet.delete(ws);
         if (activeSet.size === 0) {
           sessionClients.delete(sessionCode);
