@@ -65,4 +65,6 @@ const userSchema = new mongoose.Schema({
   blockedAt:           { type: Date, default: null },
 }, { timestamps: true });
 
+userSchema.index({ instituteId: 1, role: 1, status: 1 });
+
 export default mongoose.model("User", userSchema);

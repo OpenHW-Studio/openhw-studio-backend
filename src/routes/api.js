@@ -27,6 +27,7 @@ import {
 } from '../controllers/instituteController.js';
 
 import { requireAdmin } from '../middleware/authorization.js';
+import { requireDbReady } from '../middleware/requireDbReady.js';
 import { createSharedSimulation, getSharedSimulation } from '../controllers/sharedSimulationController.js';
 import { createLiveSimulation, getLiveSimulation } from '../controllers/liveSimulationController.js';
 import {
@@ -167,6 +168,7 @@ router.use('/certificates', certificateRouter);
 router.use('/firmware', firmwareRoutes);
 router.use('/campus', campusRoutes);
 router.use('/institute', instituteRoutes);
+router.use('/admin/institutes', requireDbReady);
 router.get('/admin/institutes', protectRoute, requireAdmin, listAdminInstitutes);
 router.post('/admin/institutes', protectRoute, requireAdmin, createInstitute);
 router.get('/admin/institutes/graph', protectRoute, requireAdmin, getAdminInstituteGraph);
