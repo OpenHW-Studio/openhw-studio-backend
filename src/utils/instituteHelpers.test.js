@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CAMPUS_SYNC_TOKEN_TTL_MS,
   buildInstituteGraph,
+  buildSyncTokenRotationMetadata,
   evaluateOtpAttempt,
   generateCampusSyncToken,
   generateInstituteOtp,
   hashOtp,
   isCampusOnline,
   isInstituteScopedMatch,
+  isSyncTokenRotationDue,
   maskEmail,
+  sendWithRetry,
   signPendingInstituteToken,
   verifyOtpHash,
   verifyPendingInstituteToken,
@@ -135,4 +139,62 @@ test('evaluateOtpAttempt enforces 5-attempt brute-force lockout and expiry', () 
   const ok = evaluateOtpAttempt({ otp, expectedHash, expiresAt, attempts: 2 });
   assert.equal(ok.ok, true);
   assert.equal(ok.clearOtp, true);
+});
+
+test('sync token rotation metadata sets 90-day expiry and detects rotation due', () => {
+  const nowMs = Date.UTC(2026, 0, 1);
+  const { rotatedAt, expiresAt } = buildSyncTokenRotationMetadata(nowMs);
+  assert.equal(rotatedAt.getTime(), nowMs);
+  assert.equal(expiresAt.getTime(), nowMs + CAMPUS_SYNC_TOKEN_TTL_MS);
+
+  assert.equal(isSyncTokenRotationDue(null, undefined, nowMs), true);
+  assert.equal(isSyncTokenRotationDue(expiresAt, 7 * 86_400_000, nowMs), false);
+  // 5 days before expiry is within 7-day warning window
+  assert.equal(
+    isSyncTokenRotationDue(expiresAt, 7 * 86_400_000, expiresAt.getTime() - 5 * 86_400_000),
+    true,
+  );
+  // Expired token
+  assert.equal(
+    isSyncTokenRotationDue(expiresAt, 7 * 86_400_000, expiresAt.getTime() + 1000),
+    true,
+  );
+});
+
+test('sendWithRetry retries with 250ms then 750ms backoff and succeeds or rethrows', async () => {
+  const recordedDelays = [];
+  let calls = 0;
+  const result = await sendWithRetry(
+    async () => {
+      calls += 1;
+      if (calls < 3) throw new Error(`transient-${calls}`);
+      return 'sent';
+    },
+    {
+      delaysMs: [250, 750],
+      sleep: async (ms) => { recordedDelays.push(ms); },
+    },
+  );
+  assert.equal(result, 'sent');
+  assert.equal(calls, 3);
+  assert.deepEqual(recordedDelays, [250, 750]);
+
+  const failDelays = [];
+  let failCalls = 0;
+  await assert.rejects(
+    () =>
+      sendWithRetry(
+        async () => {
+          failCalls += 1;
+          throw new Error('smtp-down');
+        },
+        {
+          delaysMs: [250, 750],
+          sleep: async (ms) => { failDelays.push(ms); },
+        },
+      ),
+    /smtp-down/,
+  );
+  assert.equal(failCalls, 3);
+  assert.deepEqual(failDelays, [250, 750]);
 });

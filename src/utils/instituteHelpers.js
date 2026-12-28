@@ -4,6 +4,8 @@ import jwt from 'jsonwebtoken';
 export const INSTITUTE_OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const INSTITUTE_OTP_MAX_ATTEMPTS = 5;
 export const INSTITUTE_PORTAL_MESSAGE = 'Please sign in at /institute/login';
+export const CAMPUS_SYNC_TOKEN_TTL_DAYS = 90;
+export const CAMPUS_SYNC_TOKEN_TTL_MS = CAMPUS_SYNC_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000;
 const BASIC_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function isValidEmail(email) {
@@ -62,6 +64,45 @@ export function maskEmail(email = '') {
 
 export function generateCampusSyncToken() {
   return `ohw_sync_${crypto.randomBytes(24).toString('hex')}`;
+}
+
+export function buildSyncTokenRotationMetadata(nowMs = Date.now(), ttlMs = CAMPUS_SYNC_TOKEN_TTL_MS) {
+  return {
+    rotatedAt: new Date(nowMs),
+    expiresAt: new Date(nowMs + ttlMs),
+  };
+}
+
+export function isSyncTokenRotationDue(expiresAt, warnWindowMs = 7 * 24 * 60 * 60 * 1000, nowMs = Date.now()) {
+  if (!expiresAt) return true;
+  const ts = new Date(expiresAt).getTime();
+  if (!Number.isFinite(ts)) return true;
+  return ts - nowMs <= warnWindowMs;
+}
+
+export async function sendWithRetry(
+  fn,
+  {
+    delaysMs = [250, 750],
+    onRetry,
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  } = {},
+) {
+  let lastError;
+  for (let attempt = 0; attempt <= delaysMs.length; attempt += 1) {
+    try {
+      return await fn(attempt);
+    } catch (err) {
+      lastError = err;
+      if (attempt >= delaysMs.length) break;
+      const delayMs = delaysMs[attempt];
+      if (typeof onRetry === 'function') {
+        onRetry(err, attempt + 1, delayMs);
+      }
+      await sleep(delayMs);
+    }
+  }
+  throw lastError;
 }
 
 export function isCampusOnline(lastSeenAt, thresholdMs = 5 * 60 * 1000, nowMs = Date.now()) {

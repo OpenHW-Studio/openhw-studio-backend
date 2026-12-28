@@ -7,6 +7,7 @@ import Institute from '../models/Institute.js';
 import User from '../models/User.js';
 import Class from '../models/Class.js';
 import sendEmail from '../utils/sendEmail.js';
+import logger from '../utils/logger.js';
 import {
   generateCampusJoinCode,
   normalizeCampusJoinCode,
@@ -15,13 +16,16 @@ import {
 import {
   INSTITUTE_OTP_TTL_MS,
   buildInstituteGraph,
+  buildSyncTokenRotationMetadata,
   evaluateOtpAttempt,
   generateCampusSyncToken,
   generateInstituteOtp,
   hashOtp,
   isCampusOnline,
+  isSyncTokenRotationDue,
   isValidEmail,
   maskEmail,
+  sendWithRetry,
   signPendingInstituteToken,
   verifyOtpHash,
   verifyPendingInstituteToken,
@@ -61,13 +65,30 @@ async function sendInstituteOtpChallenge(user, res) {
 
   const emailMasked = maskEmail(user.email);
   try {
-    await sendEmail({
-      email: user.email,
-      subject: 'OpenHW Studio Institute Login Code',
-      message: `Your one-time verification code for the OpenHW Studio Institute Portal is: ${otp}\n\nThis code expires in 10 minutes.`,
-    });
+    await sendWithRetry(
+      () =>
+        sendEmail({
+          email: user.email,
+          subject: 'OpenHW Studio Institute Login Code',
+          message: `Your one-time verification code for the OpenHW Studio Institute Portal is: ${otp}\n\nThis code expires in 10 minutes.`,
+        }),
+      {
+        delaysMs: [250, 750],
+        onRetry: (err, attempt, delayMs) => {
+          logger.warn('Institute OTP email send failed; retrying', {
+            attempt,
+            delayMs,
+            emailMasked,
+            error: err.message,
+          });
+        },
+      },
+    );
   } catch (err) {
-    console.warn('[InstituteAuth] Email send fallback:', err.message);
+    logger.warn('Institute OTP email send fallback after retries', {
+      emailMasked,
+      error: err.message,
+    });
   }
 
   const pendingToken = signPendingInstituteToken({
@@ -244,12 +265,15 @@ export const createInstitute = async (req, res) => {
       return res.status(409).json({ message: 'An institute with this code already exists.' });
     }
 
+    const rotation = buildSyncTokenRotationMetadata();
     const institute = await Institute.create({
       name,
       code,
       domain,
       campusJoinCode: generateCampusJoinCode(),
       campusSyncToken: generateCampusSyncToken(),
+      campusSyncTokenRotatedAt: rotation.rotatedAt,
+      campusSyncTokenExpiresAt: rotation.expiresAt,
     });
 
     let adminUser = null;
@@ -336,6 +360,9 @@ export const getInstituteCampus = async (req, res) => {
         campusBoxId: institute.campusBoxId || '',
         campusJoinCode: institute.campusJoinCode || '',
         campusSyncToken: institute.campusSyncToken || '',
+        syncTokenRotatedAt: institute.campusSyncTokenRotatedAt || null,
+        syncTokenExpiresAt: institute.campusSyncTokenExpiresAt || null,
+        syncTokenRotationDue: isSyncTokenRotationDue(institute.campusSyncTokenExpiresAt),
         campusLastSeenAt: institute.campusLastSeenAt || null,
         online: isCampusOnline(institute.campusLastSeenAt),
       },
@@ -375,7 +402,10 @@ export const updateInstituteCampus = async (req, res) => {
     }
 
     if (rotateSyncToken || !institute.campusSyncToken) {
+      const rotation = buildSyncTokenRotationMetadata();
       institute.campusSyncToken = generateCampusSyncToken();
+      institute.campusSyncTokenRotatedAt = rotation.rotatedAt;
+      institute.campusSyncTokenExpiresAt = rotation.expiresAt;
     }
 
     await institute.save();
@@ -386,6 +416,9 @@ export const updateInstituteCampus = async (req, res) => {
         campusBoxId: institute.campusBoxId || '',
         campusJoinCode: institute.campusJoinCode || '',
         campusSyncToken: institute.campusSyncToken || '',
+        syncTokenRotatedAt: institute.campusSyncTokenRotatedAt || null,
+        syncTokenExpiresAt: institute.campusSyncTokenExpiresAt || null,
+        syncTokenRotationDue: isSyncTokenRotationDue(institute.campusSyncTokenExpiresAt),
         campusLastSeenAt: institute.campusLastSeenAt || null,
         online: isCampusOnline(institute.campusLastSeenAt),
       },

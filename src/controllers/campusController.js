@@ -8,6 +8,7 @@ import {
   verifyCampusSyncToken,
 } from '../utils/campusHelpers.js';
 import { protectRoute } from '../middleware/authMiddleware.js';
+import logger from '../utils/logger.js';
 
 /**
  * GET /api/campus/info
@@ -77,6 +78,7 @@ export const resolveCampusCode = async (req, res) => {
 
     return res.status(404).json({ message: 'No active school server found for that code.' });
   } catch (error) {
+    logger.error('Failed to resolve campus join code', { error: error.message });
     return res.status(500).json({
       message: 'Failed to resolve campus join code.',
       error: error.message,
@@ -187,6 +189,7 @@ export const postCampusHeartbeat = async (req, res) => {
         campusLastSeenAt: classroom.campusLastSeenAt,
       });
     } catch (error) {
+      logger.error('Failed to process campus heartbeat', { error: error.message });
       return res.status(500).json({
         message: 'Failed to process campus heartbeat.',
         error: error.message,
