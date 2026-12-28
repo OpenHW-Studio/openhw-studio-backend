@@ -8,7 +8,8 @@
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "campus-box": "node ../openhw-campus-box/setup-wizard.mjs",
-    "test": "node --test src/compiler/ccacheResolver.test.js src/compiler/boardRegistry.test.js src/controllers/firmwareController.test.js src/middleware/rateLimit.test.js src/middleware/requireDbReady.test.js src/utils/campusAuth.test.js src/utils/campusHelpers.test.js src/utils/instituteHelpers.test.js src/utils/logger.test.js src/services/liveSimulationService.test.js"
+    "test": "node --test src/compiler/ccacheResolver.test.js src/compiler/boardRegistry.test.js src/controllers/firmwareController.test.js src/middleware/rateLimit.test.js src/middleware/requireDbReady.test.js src/utils/campusAuth.test.js src/utils/campusHelpers.test.js src/utils/instituteHelpers.test.js src/utils/logger.test.js src/utils/validators.test.js src/services/liveSimulationService.test.js",
+    "test:integration": "node --test tests/integration/instituteFlow.test.mjs"
   },
   "keywords": [
     "electronics",

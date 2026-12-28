@@ -9,6 +9,12 @@ import Class from '../models/Class.js';
 import sendEmail from '../utils/sendEmail.js';
 import logger from '../utils/logger.js';
 import {
+  validateCampusPatch,
+  validateSettingsPatch,
+  validateStudentImport,
+  validateTeacherCreate,
+} from '../utils/validators.js';
+import {
   generateCampusJoinCode,
   normalizeCampusJoinCode,
   normalizeLanServerUrl,
@@ -377,26 +383,24 @@ export const updateInstituteCampus = async (req, res) => {
     const institute = await Institute.findById(req.user.instituteId);
     if (!institute) return res.status(404).json({ message: 'Institute not found.' });
 
-    const { lanServerUrl, campusBoxId, rotateJoinCode, rotateSyncToken, campusJoinCode } = req.body || {};
+    const check = validateCampusPatch(req.body);
+    if (!check.ok) {
+      return res.status(400).json({ message: check.error });
+    }
+    const { lanServerUrl, campusBoxId, rotateJoinCode, rotateSyncToken, campusJoinCode } = check.value;
 
     if (lanServerUrl !== undefined) {
-      const normalized = normalizeLanServerUrl(lanServerUrl);
-      if (normalized === null) {
-        return res.status(400).json({ message: 'lanServerUrl must be a valid http:// or https:// URL.' });
-      }
-      institute.lanServerUrl = normalized;
+      institute.lanServerUrl = lanServerUrl;
     }
 
     if (campusBoxId !== undefined) {
-      institute.campusBoxId = typeof campusBoxId === 'string' ? campusBoxId.trim() : '';
+      institute.campusBoxId = campusBoxId;
     }
 
     if (rotateJoinCode) {
       institute.campusJoinCode = generateCampusJoinCode();
     } else if (campusJoinCode !== undefined) {
-      const code = normalizeCampusJoinCode(campusJoinCode);
-      if (code === null) return res.status(400).json({ message: 'campusJoinCode must be 6 digits.' });
-      institute.campusJoinCode = code;
+      institute.campusJoinCode = campusJoinCode;
     } else if (!institute.campusJoinCode) {
       institute.campusJoinCode = generateCampusJoinCode();
     }
@@ -442,12 +446,11 @@ export const listInstituteTeachers = async (req, res) => {
 
 export const createInstituteTeacher = async (req, res) => {
   try {
-    const name = String(req.body?.name || '').trim();
-    const email = String(req.body?.email || '').trim().toLowerCase();
-    const password = String(req.body?.password || '');
-    if (!name || !email) {
-      return res.status(400).json({ message: 'Teacher name and email are required.' });
+    const check = validateTeacherCreate(req.body);
+    if (!check.ok) {
+      return res.status(400).json({ message: check.error });
     }
+    const { name, email, password } = check.value;
 
     const exists = await User.findOne({ email });
     if (exists) {
@@ -519,10 +522,11 @@ export const listInstituteStudents = async (req, res) => {
 
 export const importInstituteStudents = async (req, res) => {
   try {
-    const rows = Array.isArray(req.body?.students) ? req.body.students : [];
-    if (rows.length === 0) {
-      return res.status(400).json({ message: 'students array is required.' });
+    const check = validateStudentImport(req.body);
+    if (!check.ok) {
+      return res.status(400).json({ message: check.error });
     }
+    const rows = check.value.students;
 
     const created = [];
     const skipped = [];
@@ -671,10 +675,14 @@ export const updateInstituteSettings = async (req, res) => {
     const institute = await Institute.findById(req.user.instituteId);
     if (!institute) return res.status(404).json({ message: 'Institute not found.' });
 
-    const { name, domain, policies } = req.body || {};
-    if (name !== undefined && String(name).trim()) institute.name = String(name).trim();
-    if (domain !== undefined) institute.domain = String(domain).trim().toLowerCase();
-    if (policies && typeof policies === 'object') {
+    const check = validateSettingsPatch(req.body);
+    if (!check.ok) {
+      return res.status(400).json({ message: check.error });
+    }
+    const { name, domain, policies } = check.value;
+    if (name !== undefined) institute.name = name;
+    if (domain !== undefined) institute.domain = domain;
+    if (policies) {
       if (typeof policies.requireCampusLan === 'boolean') {
         institute.policies.requireCampusLan = policies.requireCampusLan;
       }
