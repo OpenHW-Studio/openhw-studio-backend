@@ -3,6 +3,9 @@ import jwt from "jsonwebtoken";
 import Class from "../models/Class.js";
 import LiveSimulationSession from "../models/LiveSimulationSession.js";
 import User from "../models/User.js";
+import { publishLiveEvent, getLivePubSub, setLivePubSubAdapter } from "./livePubSub.js";
+
+export { getLivePubSub, setLivePubSubAdapter };
 
 
 const LIVE_SESSION_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -383,6 +386,8 @@ const broadcastSessionUpdate = (sessionCode, payload, exceptSocket = null) => {
     if (socket === exceptSocket) return;
     sendJson(socket, payload);
   });
+  // Optional multi-node Pub/Sub hook (in-memory no-op by default when REDIS_URL unset).
+  Promise.resolve(publishLiveEvent(sessionCode, payload)).catch(() => {});
 };
 
 const canSocketEditSession = (socket, session) =>

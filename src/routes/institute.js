@@ -17,6 +17,7 @@ import {
   instituteGoogleLogin,
   instituteLogin,
   instituteVerifyOtp,
+  listInstituteAuditLogs,
   listInstituteClassrooms,
   listInstituteStudents,
   listInstituteTeachers,
@@ -73,6 +74,7 @@ router.patch('/classrooms/:id', ...scoped, updateInstituteClassroom);
 
 router.get('/settings', ...scoped, getInstituteSettings);
 router.patch('/settings', ...scoped, updateInstituteSettings);
+router.get('/audit-logs', ...scoped, listInstituteAuditLogs);
 router.get('/graph', ...scoped, getInstituteGraph);
 
 export default router;

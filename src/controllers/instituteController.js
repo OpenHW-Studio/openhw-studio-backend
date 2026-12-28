@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { OAuth2Client } from 'google-auth-library';
 import Institute from '../models/Institute.js';
+import InstituteAuditLog from '../models/InstituteAuditLog.js';
 import User from '../models/User.js';
 import Class from '../models/Class.js';
 import sendEmail from '../utils/sendEmail.js';
@@ -118,6 +119,37 @@ function sendControllerError(res, fallbackMessage, error) {
   }
   return res.status(500).json({ message: fallbackMessage, error: error.message });
 }
+
+async function recordInstituteAudit({ instituteId, req, action, targetType = '', targetId = '', summary = '' }) {
+  try {
+    if (!instituteId || mongoose.connection.readyState !== 1) return;
+    await InstituteAuditLog.create({
+      instituteId,
+      actorId: req?.user?._id || null,
+      actorRole: req?.user?.role || 'institute_admin',
+      action,
+      targetType,
+      targetId: targetId ? String(targetId) : '',
+      summary,
+    });
+  } catch (err) {
+    logger.warn('Institute audit log write failed', { action, error: err.message });
+  }
+}
+
+export const listInstituteAuditLogs = async (req, res) => {
+  try {
+    const rawLimit = Number(req.query?.limit || 50);
+    const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.floor(rawLimit))) : 50;
+    const logs = await InstituteAuditLog.find({ instituteId: req.user.instituteId })
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .lean();
+    return res.status(200).json({ logs, limit });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to load audit logs.', error: error.message });
+  }
+};
 
 function sanitizeUser(u) {
   if (!u) return null;
@@ -413,6 +445,14 @@ export const updateInstituteCampus = async (req, res) => {
     }
 
     await institute.save();
+    await recordInstituteAudit({
+      instituteId: institute._id,
+      req,
+      action: 'campus.updated',
+      targetType: 'campus',
+      targetId: institute._id,
+      summary: `Updated campus settings${rotateSyncToken ? ' (rotated sync token)' : ''}${rotateJoinCode ? ' (rotated join code)' : ''}`,
+    });
     return res.status(200).json({
       message: 'Campus configuration updated.',
       campus: {
@@ -466,6 +506,15 @@ export const createInstituteTeacher = async (req, res) => {
       status: 'active',
     });
 
+    await recordInstituteAudit({
+      instituteId: req.user.instituteId,
+      req,
+      action: 'teacher.created',
+      targetType: 'teacher',
+      targetId: teacher._id,
+      summary: `Created teacher ${teacher.email}`,
+    });
+
     return res.status(201).json({ teacher: sanitizeUser(teacher) });
   } catch (error) {
     return sendControllerError(res, 'Failed to add teacher.', error);
@@ -495,6 +544,14 @@ export const updateInstituteTeacher = async (req, res) => {
     if (typeof isBlocked === 'boolean') teacher.isBlocked = isBlocked;
 
     await teacher.save();
+    await recordInstituteAudit({
+      instituteId: req.user.instituteId,
+      req,
+      action: 'teacher.updated',
+      targetType: 'teacher',
+      targetId: teacher._id,
+      summary: `Updated teacher ${teacher.email}`,
+    });
     return res.status(200).json({ teacher: sanitizeUser(teacher) });
   } catch (error) {
     return res.status(500).json({ message: 'Failed to update teacher.', error: error.message });
@@ -555,6 +612,14 @@ export const importInstituteStudents = async (req, res) => {
       created.push(sanitizeUser(student));
     }
 
+    await recordInstituteAudit({
+      instituteId: req.user.instituteId,
+      req,
+      action: 'students.imported',
+      targetType: 'student',
+      targetId: '',
+      summary: `Imported ${created.length} students (${skipped.length} skipped)`,
+    });
     return res.status(201).json({
       createdCount: created.length,
       skippedCount: skipped.length,
@@ -599,6 +664,14 @@ export const updateInstituteStudent = async (req, res) => {
     }
 
     await student.save();
+    await recordInstituteAudit({
+      instituteId: req.user.instituteId,
+      req,
+      action: 'student.updated',
+      targetType: 'student',
+      targetId: student._id,
+      summary: `Updated student ${student.email}`,
+    });
     return res.status(200).json({ student: sanitizeUser(student) });
   } catch (error) {
     return res.status(500).json({ message: 'Failed to update student.', error: error.message });
@@ -652,6 +725,14 @@ export const updateInstituteClassroom = async (req, res) => {
     }
 
     await classroom.save();
+    await recordInstituteAudit({
+      instituteId: req.user.instituteId,
+      req,
+      action: 'classroom.updated',
+      targetType: 'classroom',
+      targetId: classroom._id,
+      summary: `Updated classroom ${classroom.name}`,
+    });
     return res.status(200).json({ classroom });
   } catch (error) {
     return res.status(500).json({ message: 'Failed to update classroom.', error: error.message });
@@ -695,6 +776,14 @@ export const updateInstituteSettings = async (req, res) => {
     }
 
     await institute.save();
+    await recordInstituteAudit({
+      instituteId: institute._id,
+      req,
+      action: 'settings.updated',
+      targetType: 'settings',
+      targetId: institute._id,
+      summary: `Updated institute settings for ${institute.name}`,
+    });
     return res.status(200).json({
       message: 'Settings updated.',
       settings: {
