@@ -7,7 +7,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const backendRoot = path.resolve(__dirname, '../../');
-const classroomAssetsRoot = process.env.CLASSROOM_UPLOADS_DIR
+export const classroomAssetsRoot = process.env.CLASSROOM_UPLOADS_DIR
   ? path.resolve(backendRoot, process.env.CLASSROOM_UPLOADS_DIR)
   : path.resolve(backendRoot, 'data/classroom');
 

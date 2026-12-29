@@ -4,6 +4,7 @@ import Assignment from "../models/Assignment.js";
 import Notice from "../models/Notice.js";
 import Comment from "../models/Comment.js";
 import Submission from "../models/Submission.js";
+import fs from "fs";
 import User from "../models/User.js";
 import AdventureMap from "../models/AdventureMap.js";
 import { getClassroomAssetPublicPath } from "../middleware/classroomUpload.js";
@@ -1248,6 +1249,26 @@ export const uploadClassroomAssets = async (req, res) => {
 
     if (!files.length) {
       return res.status(400).json({ message: "At least one file is required." });
+    }
+
+    if (req.body?.category === "profiles") {
+      const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
+      const lastUpload = req.user.lastProfilePhotoUploadAt
+        ? new Date(req.user.lastProfilePhotoUploadAt).getTime()
+        : 0;
+      const elapsed = Date.now() - lastUpload;
+      if (lastUpload && elapsed < TWELVE_HOURS_MS) {
+        for (const file of files) {
+          fs.promises.unlink(file.path).catch(() => {});
+        }
+        const remainingMs = TWELVE_HOURS_MS - elapsed;
+        const hours = Math.floor(remainingMs / (60 * 60 * 1000));
+        const minutes = Math.ceil((remainingMs % (60 * 60 * 1000)) / (60 * 1000));
+        return res.status(429).json({
+          message: `You can only upload a custom profile photo once every 12 hours. Try again in ${hours}h ${minutes}m.`,
+        });
+      }
+      await User.findByIdAndUpdate(req.user._id, { lastProfilePhotoUploadAt: new Date() });
     }
 
     return res.status(201).json({

@@ -10,6 +10,7 @@ export { getLivePubSub, setLivePubSubAdapter };
 
 const LIVE_SESSION_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const WS_HEARTBEAT_INTERVAL_MS = 25000;
+const MAX_CHAT_MESSAGES = 200;
 const sessionsByCode = new Map();
 const sessionClients = new Map();
 const VALID_SIM_ACTIONS = new Set(["start", "stop", "pause", "reset"]);
@@ -236,6 +237,8 @@ const hydrateSession = (record) => {
     className: record.className || "Live Class",
     teacherId: String(record.teacherId || ""),
     teacherName: record.teacherName || "Teacher",
+    status: record.status === "ended" ? "ended" : "active",
+    endedAt: record.endedAt ? new Date(record.endedAt) : null,
     studentIds: new Set((record.studentIds || []).map((entry) => String(entry))),
     studentRoster: new Map(
       rosterEntries.map((entry) => [String(entry.userId || ""), entry.userName || "Student"]),
@@ -252,6 +255,16 @@ const hydrateSession = (record) => {
       ]),
     ),
     simulationState,
+    chatMessages: Array.isArray(record.chatMessages)
+      ? record.chatMessages.slice(-MAX_CHAT_MESSAGES).map((entry) => ({
+          id: String(entry.id || crypto.randomUUID()),
+          userId: String(entry.userId || ""),
+          userName: entry.userName || "Participant",
+          role: entry.role || "student",
+          text: String(entry.text || ""),
+          createdAt: entry.createdAt ? new Date(entry.createdAt).toISOString() : new Date().toISOString(),
+        }))
+      : [],
     snapshot: normalizeSnapshot(record.snapshot, simulationState),
     createdAt: record.createdAt ? new Date(record.createdAt) : new Date(),
     updatedAt: record.updatedAt ? new Date(record.updatedAt) : new Date(),
@@ -308,6 +321,8 @@ const persistLiveSimulationSession = async (session) => {
       className: session.className,
       teacherId: session.teacherId,
       teacherName: session.teacherName,
+      status: session.status || "active",
+      endedAt: session.endedAt || null,
       studentIds: Array.from(session.studentIds || []),
       studentRoster: Array.from(session.studentRoster?.entries?.() || []).map(([userId, userName]) => ({
         userId,
@@ -319,6 +334,7 @@ const persistLiveSimulationSession = async (session) => {
         userName: entry.userName,
         requestedAt: entry.requestedAt || new Date().toISOString(),
       })),
+      chatMessages: Array.isArray(session.chatMessages) ? session.chatMessages.slice(-MAX_CHAT_MESSAGES) : [],
       snapshot: normalizeSnapshot(session.snapshot, session.simulationState),
       simulationState: normalizeSimulationState(session.simulationState, session.snapshot?.simulationState),
       updatedAt: session.updatedAt || new Date(),
@@ -371,12 +387,71 @@ const buildParticipantCounts = (sessionCode) => {
   };
 };
 
+const buildParticipantsList = (session) => {
+  if (!session) return [];
+  const onlineIds = new Set();
+  const onlineNames = new Map();
+
+  getClientsForSession(session.sessionCode).forEach((socket) => {
+    const uid = String(socket?.liveMeta?.userId || "").trim();
+    if (!uid) return;
+    onlineIds.add(uid);
+    if (socket?.liveMeta?.userName) {
+      onlineNames.set(uid, socket.liveMeta.userName);
+    }
+  });
+
+  const participants = [];
+  if (session.teacherId) {
+    participants.push({
+      userId: session.teacherId,
+      userName: onlineNames.get(session.teacherId) || session.teacherName || "Teacher",
+      role: "teacher",
+      online: onlineIds.has(session.teacherId),
+      canEdit: true,
+      hasPendingRequest: false,
+    });
+  }
+
+  const studentIdsSeen = new Set();
+  const addStudent = (userId, fallbackName) => {
+    const uid = String(userId || "").trim();
+    if (!uid || uid === session.teacherId || studentIdsSeen.has(uid)) return;
+    studentIdsSeen.add(uid);
+    participants.push({
+      userId: uid,
+      userName: onlineNames.get(uid) || fallbackName || "Student",
+      role: "student",
+      online: onlineIds.has(uid),
+      canEdit: session.editorStudentIds?.has?.(uid) || false,
+      hasPendingRequest: session.pendingEditRequests?.has?.(uid) || false,
+    });
+  };
+
+  session.studentRoster?.forEach?.((name, uid) => addStudent(uid, name));
+  onlineNames.forEach((name, uid) => addStudent(uid, name));
+
+  const teacherEntries = participants.filter((p) => p.role === "teacher");
+  const studentEntries = participants
+    .filter((p) => p.role !== "teacher")
+    .sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      if (a.hasPendingRequest !== b.hasPendingRequest) return a.hasPendingRequest ? -1 : 1;
+      return String(a.userName).localeCompare(String(b.userName));
+    });
+
+  return [...teacherEntries, ...studentEntries];
+};
+
 const broadcastParticipantCounts = (sessionCode) => {
   const counts = buildParticipantCounts(sessionCode);
+  const session = sessionsByCode.get(sessionCode);
+  const participants = buildParticipantsList(session);
   getClientsForSession(sessionCode).forEach((socket) => {
     sendJson(socket, {
       type: "session:participants",
       participantCounts: counts,
+      participants,
     });
   });
 };
@@ -449,13 +524,19 @@ export const getLiveSimulationSession = async (sessionCode) => {
 export const assertLiveSessionAccess = async (
   sessionCode,
   user,
-  { requireTeacherHost = false } = {},
+  { requireTeacherHost = false, allowEnded = false } = {},
 ) => {
   const normalizedCode = String(sessionCode || "").trim().toUpperCase();
   const session = await getLiveSimulationSession(normalizedCode);
   if (!session) {
     const error = new Error("Live simulation session not found.");
     error.status = 404;
+    throw error;
+  }
+
+  if (!allowEnded && session.status === "ended") {
+    const error = new Error("This live meeting has ended.");
+    error.status = 410;
     throw error;
   }
 
@@ -521,6 +602,24 @@ export const createLiveSimulationSession = async ({ classId, teacher, snapshot }
     throw error;
   }
 
+  const existingActiveRecord = await LiveSimulationSession.findOne({
+    classId: String(classroom._id),
+    status: "active",
+  })
+    .sort({ createdAt: -1 })
+    .lean();
+
+  if (existingActiveRecord) {
+    const existingSession =
+      sessionsByCode.get(String(existingActiveRecord.sessionCode || "").trim().toUpperCase()) ||
+      hydrateSession(existingActiveRecord);
+    if (existingSession) {
+      await syncSessionMembershipFromClassroom(existingSession, classroom);
+      sessionsByCode.set(existingSession.sessionCode, existingSession);
+      return { ...existingSession, alreadyActive: true };
+    }
+  }
+
   let sessionCode = generateSessionCode();
   while (sessionsByCode.has(sessionCode)) {
     sessionCode = generateSessionCode();
@@ -534,6 +633,8 @@ export const createLiveSimulationSession = async ({ classId, teacher, snapshot }
     className: classroom.name || "Live Class",
     teacherId: String(teacher._id),
     teacherName: classroom.teacher?.name || teacher.name || "Teacher",
+    status: "active",
+    endedAt: null,
     studentIds: new Set((classroom.students || []).map((student) => String(student._id || student))),
     studentRoster: new Map(
       (classroom.students || []).map((student) => [String(student._id || student), student.name || "Student"]),
@@ -541,6 +642,7 @@ export const createLiveSimulationSession = async ({ classId, teacher, snapshot }
     editorStudentIds: new Set(),
     pendingEditRequests: new Map(),
     simulationState: initialSimState,
+    chatMessages: [],
     snapshot: normalizeSnapshot(snapshot, initialSimState),
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -549,6 +651,90 @@ export const createLiveSimulationSession = async ({ classId, teacher, snapshot }
   sessionsByCode.set(sessionCode, nextSession);
   await persistLiveSimulationSession(nextSession);
   return nextSession;
+};
+
+export const getActiveLiveSimulationByClassId = async (classId, user) => {
+  const classroom = await Class.findById(classId)
+    .select("name teacher students")
+    .populate("students", "_id name")
+    .lean();
+
+  if (!classroom) {
+    const error = new Error("Classroom not found.");
+    error.status = 404;
+    throw error;
+  }
+
+  const currentUserId = toUserId(user);
+  const classTeacherId = toEntityId(classroom.teacher);
+  const classStudentIds = new Set(
+    (classroom.students || []).map((student) => toEntityId(student)).filter(Boolean),
+  );
+  const isAuthorized =
+    user?.role === "admin" ||
+    classTeacherId === currentUserId ||
+    classStudentIds.has(currentUserId);
+
+  if (!isAuthorized) {
+    const error = new Error("You do not have access to this classroom.");
+    error.status = 403;
+    throw error;
+  }
+
+  const activeRecord = await LiveSimulationSession.findOne({
+    classId: String(classroom._id),
+    status: "active",
+  })
+    .sort({ createdAt: -1 })
+    .lean();
+
+  if (!activeRecord) return null;
+
+  const session = await getLiveSimulationSession(activeRecord.sessionCode);
+  if (!session || session.status === "ended") return null;
+
+  await syncSessionMembershipFromClassroom(session, classroom);
+  return serializeLiveSimulationSession(session.sessionCode);
+};
+
+export const endLiveSimulationSession = async (sessionCode, user) => {
+  const normalizedCode = String(sessionCode || "").trim().toUpperCase();
+  const session = await assertLiveSessionAccess(normalizedCode, user, {
+    requireTeacherHost: true,
+    allowEnded: true,
+  });
+
+  if (session.status !== "ended") {
+    session.status = "ended";
+    session.endedAt = new Date();
+    session.updatedAt = new Date();
+    await persistLiveSimulationSession(session);
+  }
+
+  const sockets = Array.from(getClientsForSession(normalizedCode));
+  sockets.forEach((socket) => {
+    sendJson(socket, {
+      type: "session:ended",
+      sessionCode: normalizedCode,
+      endedAt: session.endedAt,
+      endedBy: user?.name || session.teacherName || "Teacher",
+    });
+    try {
+      socket.close(1000, "Live meeting ended by teacher");
+    } catch (_) {
+      /* ignore */
+    }
+  });
+
+  sessionClients.delete(normalizedCode);
+  sessionsByCode.delete(normalizedCode);
+
+  return {
+    sessionCode: normalizedCode,
+    classId: session.classId,
+    status: "ended",
+    endedAt: session.endedAt,
+  };
 };
 
 export const serializeLiveSimulationSession = async (sessionCode) => {
@@ -560,12 +746,16 @@ export const serializeLiveSimulationSession = async (sessionCode) => {
     classId: session.classId,
     className: session.className,
     teacherName: session.teacherName,
+    status: session.status || "active",
+    endedAt: session.endedAt || null,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
     simulationState: normalizeSimulationState(session.simulationState, session.snapshot?.simulationState),
     snapshot: normalizeSnapshot(session.snapshot, session.simulationState),
     participantCounts: buildParticipantCounts(session.sessionCode),
+    participants: buildParticipantsList(session),
     permissions: serializePermissionState(session),
+    chatMessages: Array.isArray(session.chatMessages) ? session.chatMessages : [],
   };
 };
 
@@ -724,7 +914,6 @@ export async function registerLiveSimulationWebSocket(httpServer) {
               },
               ws,
             );
-            broadcastParticipantCounts(sessionCode);
           }
 
           if (payload.type === "simulation_control") {
@@ -770,6 +959,7 @@ export async function registerLiveSimulationWebSocket(httpServer) {
             broadcastSessionUpdate(sessionCode, {
               type: "permissions:update",
               permissions: serializePermissionState(existingSession),
+              participants: buildParticipantsList(existingSession),
             });
           }
 
@@ -797,6 +987,7 @@ export async function registerLiveSimulationWebSocket(httpServer) {
             broadcastSessionUpdate(sessionCode, {
               type: "permissions:update",
               permissions: serializePermissionState(existingSession),
+              participants: buildParticipantsList(existingSession),
               decision: approved ? "approve" : revoked ? "revoke" : "deny",
               userId: targetUserId,
             });
@@ -816,8 +1007,50 @@ export async function registerLiveSimulationWebSocket(httpServer) {
             broadcastSessionUpdate(sessionCode, {
               type: "permissions:update",
               permissions: serializePermissionState(existingSession),
+              participants: buildParticipantsList(existingSession),
               decision: "revoke",
               userId: targetUserId,
+            });
+          }
+
+          if (payload.type === "session:chat") {
+            const existingSession = await getLiveSimulationSession(sessionCode);
+            if (!existingSession || existingSession.status === "ended") return;
+
+            const text = String(payload.text || "").trim().slice(0, 500);
+            if (!text) return;
+
+            const message = {
+              id: crypto.randomUUID(),
+              userId: String(ws.liveMeta?.userId || ""),
+              userName: ws.liveMeta?.userName || "Participant",
+              role: ws.liveMeta?.role === "teacher" ? "teacher" : "student",
+              text,
+              createdAt: new Date().toISOString(),
+            };
+
+            if (!Array.isArray(existingSession.chatMessages)) {
+              existingSession.chatMessages = [];
+            }
+            existingSession.chatMessages.push(message);
+            if (existingSession.chatMessages.length > MAX_CHAT_MESSAGES) {
+              existingSession.chatMessages = existingSession.chatMessages.slice(-MAX_CHAT_MESSAGES);
+            }
+            existingSession.updatedAt = new Date();
+            queueSessionSave(sessionCode);
+
+            broadcastSessionUpdate(sessionCode, {
+              type: "session:chat",
+              message,
+            });
+          }
+
+          if (payload.type === "teacher:end-meeting") {
+            if (ws.liveMeta?.role !== "teacher") return;
+            await endLiveSimulationSession(sessionCode, {
+              _id: ws.liveMeta.userId,
+              name: ws.liveMeta.userName,
+              role: "teacher",
             });
           }
 
