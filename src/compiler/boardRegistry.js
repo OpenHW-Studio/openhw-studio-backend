@@ -133,7 +133,7 @@ const BOARD_DEFINITIONS = Object.freeze([
         // cover e.g. NUCLEO_F767ZI / NUCLEO_F756ZG / NUCLEO_F746ZG,
         // GENERIC_F765IITX and GENERIC_U585AIIXQ, which carry none of the
         // f40x/f41x/f42x pnum substrings above. Same builder + artifacts.
-        fqbnMatchers: ['stmicroelectronics:stm32:disco', 'disco_f407vg', 'disco_f429zi', ':genf4', 'blackpill_f401', 'blackpill_f411', 'black_f407ve', 'f407', 'f401', 'f411', 'f429', 'nucleo_144', ':genf7', ':genu5'],
+        fqbnMatchers: ['stmicroelectronics:stm32:disco', 'disco_f407vg', 'disco_f429zi', ':genf4', 'blackpill_f401', 'blackpill_f411', 'black_f407ve', 'f407', 'f401', 'f411', 'f429', 'nucleo_144', ':genf7', 'f746', 'f767', ':genh7', 'h742', 'h743', 'h750', ':genu5'],
         defaultBuilder: 'arduino-cli',
         supportedArtifacts: Object.freeze(['bin', 'hex', 'elf', 'map']),
         defaultArtifacts: Object.freeze(['bin', 'elf']),
