@@ -8,6 +8,8 @@ import {
   verifyCampusSyncToken,
 } from '../utils/campusHelpers.js';
 import { protectRoute } from '../middleware/authMiddleware.js';
+import logger from '../utils/logger.js';
+import { validateCampusPatch } from '../utils/validators.js';
 
 /**
  * GET /api/campus/info
@@ -77,6 +79,7 @@ export const resolveCampusCode = async (req, res) => {
 
     return res.status(404).json({ message: 'No active school server found for that code.' });
   } catch (error) {
+    logger.error('Failed to resolve campus join code', { error: error.message });
     return res.status(500).json({
       message: 'Failed to resolve campus join code.',
       error: error.message,
@@ -95,6 +98,10 @@ export const postCampusHeartbeat = async (req, res) => {
   const runUpdate = async () => {
     try {
       const body = req.body || {};
+      const patchCheck = validateCampusPatch(body);
+      if (!patchCheck.ok) {
+        return res.status(400).json({ message: patchCheck.error });
+      }
       const lanServerUrl = normalizeLanServerUrl(body.lanServerUrl);
       if (!lanServerUrl) {
         return res.status(400).json({
@@ -102,14 +109,8 @@ export const postCampusHeartbeat = async (req, res) => {
         });
       }
 
-      const campusBoxId = typeof body.campusBoxId === 'string' ? body.campusBoxId.trim() : '';
-      const rawCode = body.campusJoinCode;
-      const campusJoinCode = rawCode !== undefined ? normalizeCampusJoinCode(rawCode) : '';
-      if (rawCode !== undefined && campusJoinCode === null) {
-        return res.status(400).json({
-          message: 'campusJoinCode must be exactly 6 digits.',
-        });
-      }
+      const campusBoxId = patchCheck.value.campusBoxId || '';
+      const campusJoinCode = body.campusJoinCode !== undefined ? patchCheck.value.campusJoinCode : '';
 
       const classroomId = typeof body.classroomId === 'string' ? body.classroomId.trim() : '';
 
@@ -187,6 +188,7 @@ export const postCampusHeartbeat = async (req, res) => {
         campusLastSeenAt: classroom.campusLastSeenAt,
       });
     } catch (error) {
+      logger.error('Failed to process campus heartbeat', { error: error.message });
       return res.status(500).json({
         message: 'Failed to process campus heartbeat.',
         error: error.message,

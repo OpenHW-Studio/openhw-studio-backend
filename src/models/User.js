@@ -30,6 +30,7 @@ const userSchema = new mongoose.Schema({
   instituteId: { type: mongoose.Schema.Types.ObjectId, ref: "Institute", default: null, index: true },
   instituteOtpHash: { type: String, default: null },
   instituteOtpExpiresAt: { type: Date, default: null },
+  instituteOtpAttempts: { type: Number, default: 0 },
   school: { type: String, trim: true },
   classStandard: { type: String, trim: true },
   bio: { type: String, trim: true, maxlength: 500 },
@@ -64,5 +65,7 @@ const userSchema = new mongoose.Schema({
   blockReason:         { type: String, trim: true, default: '' },
   blockedAt:           { type: Date, default: null },
 }, { timestamps: true });
+
+userSchema.index({ instituteId: 1, role: 1, status: 1 });
 
 export default mongoose.model("User", userSchema);

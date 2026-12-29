@@ -8,6 +8,8 @@ const instituteSchema = new mongoose.Schema({
   campusBoxId: { type: String, trim: true, default: '' },
   campusJoinCode: { type: String, trim: true, default: '', index: true, sparse: true },
   campusSyncToken: { type: String, trim: true, default: '' },
+  campusSyncTokenRotatedAt: { type: Date, default: null },
+  campusSyncTokenExpiresAt: { type: Date, default: null },
   campusLastSeenAt: { type: Date, default: null },
   seatLimit: {
     teachers: { type: Number, default: 50, min: 1 },

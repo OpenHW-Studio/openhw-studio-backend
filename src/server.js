@@ -2,6 +2,7 @@ import './loadEnv.js';
 import express from 'express';
 import cors from 'cors';
 import http from 'http';
+import mongoose from 'mongoose';
 import connectDB from './db/connections.js';
 import apiRoutes from './routes/api.js';
 import fs from 'fs';
@@ -241,6 +242,41 @@ app.get('/api/health', (req, res) => {
   res.status(200).json(payload);
 });
 
+const registerGracefulShutdown = (server, { closeDb = false } = {}) => {
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Shutdown] Received ${signal}. Closing server gracefully...`);
+    const forceTimer = setTimeout(() => {
+      console.error('[Shutdown] Forced exit after 5s timeout.');
+      process.exit(1);
+    }, 5000);
+    forceTimer.unref?.();
+
+    server.close(async (closeErr) => {
+      let exitCode = closeErr ? 1 : 0;
+      if (closeErr) {
+        console.error('[Shutdown] HTTP server close error:', closeErr);
+      }
+      if (closeDb && mongoose.connection.readyState !== 0) {
+        try {
+          await mongoose.connection.close();
+          console.log('[Shutdown] MongoDB connection closed.');
+        } catch (dbErr) {
+          console.error('[Shutdown] MongoDB close error:', dbErr);
+          exitCode = 1;
+        }
+      }
+      clearTimeout(forceTimer);
+      process.exit(exitCode);
+    });
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+};
+
 // Compiler-worker serves nothing below: no examples, avatars, or uploads.
 if (isCompilerRole()) {
   // PORT is defined at startup
@@ -248,6 +284,7 @@ if (isCompilerRole()) {
   server.requestTimeout = 300000;
   server.keepAliveTimeout = 61000;
   server.headersTimeout = 66000;
+  registerGracefulShutdown(server, { closeDb: false });
   // backlog 4096: default (511) drops/refuses bursts of simultaneous connects
   // (e.g. 4000-user load tests) before the app can accept them.
   server.listen({ port: PORT, backlog: 4096 }, () => {
@@ -320,6 +357,7 @@ const server = http.createServer(app);
 server.requestTimeout = 300000;
 server.keepAliveTimeout = 61000;
 server.headersTimeout = 66000;
+registerGracefulShutdown(server, { closeDb: true });
 await registerLiveSimulationWebSocket(server);
 
 // backlog 4096: default (511) drops/refuses bursts of simultaneous connects

@@ -1,10 +1,13 @@
 import crypto from 'node:crypto';
 
 const SIX_DIGIT_CODE_RE = /^\d{6}$/;
+const MAX_URL_LENGTH = 512;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
 /**
  * Validate and normalize a School LAN server URL.
  * - Empty/null/undefined returns "" (allows clearing).
+ * - Rejects control chars, lengths > 512, embedded credentials, and non-http(s) schemes.
  * - Valid http:/https: URL returns normalized origin+path with no trailing slash.
  * - Invalid/unsafe URL returns null.
  */
@@ -13,10 +16,16 @@ export function normalizeLanServerUrl(raw) {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return '';
+  if (trimmed.length > MAX_URL_LENGTH || CONTROL_CHAR_RE.test(trimmed)) {
+    return null;
+  }
 
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (parsed.username || parsed.password) {
       return null;
     }
     const cleanPath = parsed.pathname.replace(/\/+$/, '');

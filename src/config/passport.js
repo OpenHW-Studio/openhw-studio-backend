@@ -1,4 +1,5 @@
 import passport from 'passport';
+import mongoose from 'mongoose';
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
 import User from '../models/User.js';
 
@@ -20,7 +21,13 @@ if (googleClientId && googleClientSecret &&
             },
             async (req, accessToken, refreshToken, profile, done) => {
                 try {
-                    const email = profile.emails[0].value;
+                    if (mongoose.connection.readyState !== 1) {
+                        return done(new Error('Database unavailable. Please try again shortly.'), null);
+                    }
+                    const email = profile.emails?.[0]?.value;
+                    if (!email) {
+                        return done(new Error('Google account has no verified email.'), null);
+                    }
 
                     // Find existing user by Google ID or by email
                     let user = await User.findOne({
@@ -45,6 +52,10 @@ if (googleClientId && googleClientSecret &&
                         }
                         
                         return done(null, user);
+                    }
+
+                    if (req.oauthState?.portal === 'institute') {
+                        return done(new Error('No institute admin account found for this Google email.'), null);
                     }
 
                     // ── New user ──────────────────────────────────────────────
@@ -92,6 +103,9 @@ passport.serializeUser((user, done) => {
 
 passport.deserializeUser(async (id, done) => {
     try {
+        if (mongoose.connection.readyState !== 1) {
+            return done(null, false);
+        }
         const user = await User.findById(id);
         done(null, user);
     } catch (err) {

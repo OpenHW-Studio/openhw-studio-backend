@@ -4,16 +4,20 @@ import {
   requireAdmin,
   requireInstituteAdmin,
 } from '../middleware/authMiddleware.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
+import { requireDbReady } from '../middleware/requireDbReady.js';
 import {
   createInstitute,
   createInstituteTeacher,
   getInstituteCampus,
+  getInstituteGraph,
   getInstituteOverview,
   getInstituteSettings,
   importInstituteStudents,
   instituteGoogleLogin,
   instituteLogin,
   instituteVerifyOtp,
+  listInstituteAuditLogs,
   listInstituteClassrooms,
   listInstituteStudents,
   listInstituteTeachers,
@@ -25,11 +29,23 @@ import {
 } from '../controllers/instituteController.js';
 
 const router = Router();
+router.use(requireDbReady);
+
+const instituteLoginLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: Math.max(1, Number(process.env.INSTITUTE_LOGIN_RATE_LIMIT_PER_MIN || 10)),
+  keyPrefix: 'institute-login',
+});
+const instituteOtpLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: Math.max(1, Number(process.env.INSTITUTE_OTP_RATE_LIMIT_PER_MIN || 10)),
+  keyPrefix: 'institute-otp',
+});
 
 // Strict isolated auth portal
-router.post('/auth/login', instituteLogin);
+router.post('/auth/login', instituteLoginLimiter, instituteLogin);
 router.post('/auth/google', instituteGoogleLogin);
-router.post('/auth/verify-otp', instituteVerifyOtp);
+router.post('/auth/verify-otp', instituteOtpLimiter, instituteVerifyOtp);
 
 // Global admin bootstrap
 router.post('/bootstrap', protectRoute, requireAdmin, createInstitute);
@@ -58,5 +74,7 @@ router.patch('/classrooms/:id', ...scoped, updateInstituteClassroom);
 
 router.get('/settings', ...scoped, getInstituteSettings);
 router.patch('/settings', ...scoped, updateInstituteSettings);
+router.get('/audit-logs', ...scoped, listInstituteAuditLogs);
+router.get('/graph', ...scoped, getInstituteGraph);
 
 export default router;

@@ -3,6 +3,14 @@ import passport from 'passport';
 import jwt from 'jsonwebtoken';
 
 import { protectRoute } from '../middleware/authMiddleware.js';
+import sendEmail from '../utils/sendEmail.js';
+import {
+    INSTITUTE_OTP_TTL_MS,
+    generateInstituteOtp,
+    hashOtp,
+    maskEmail,
+    signPendingInstituteToken,
+} from '../utils/instituteHelpers.js';
 
 const router = express.Router();
 
@@ -59,9 +67,11 @@ router.get(
     (req, res, next) => {
         const origin = req.query.origin;
         const role = req.query.role; // e.g. 'user', 'student', 'teacher'
+        const portal = String(req.query.portal || '').trim().toLowerCase();
         const statePayload = {
             intent: 'login',
             origin,
+            ...(portal === 'institute' && { portal: 'institute' }),
             ...(role && ALLOWED_ROLES.includes(role) && { role }),
         };
         passport.authenticate('google', {
@@ -107,9 +117,14 @@ router.get(
         const origin = state?.origin;
         const frontendUrl = getResolvedFrontendUrl(origin);
         const requestedRole = state?.role;
-        const defaultFailureRedirect = requestedRole ? `${frontendUrl}${getPortalPath(requestedRole)}` : `${frontendUrl}/login`;
+        const isInstitutePortal = state?.portal === 'institute';
+        const defaultFailureRedirect = isInstitutePortal
+            ? `${frontendUrl}/institute/login`
+            : requestedRole
+                ? `${frontendUrl}${getPortalPath(requestedRole)}`
+                : `${frontendUrl}/login`;
 
-        passport.authenticate('google', { session: false }, (err, user, info) => {
+        passport.authenticate('google', { session: false }, async (err, user, info) => {
             // Handle OAuth or network failures gracefully (NO 500 crashes)
             if (err || !user) {
                 console.error('[Google OAuth] Authentication error:', err || info);
@@ -118,9 +133,43 @@ router.get(
                 return res.redirect(redirectTarget);
             }
 
-            // Strict portal isolation: institute_admin must use /institute/login.
-            if (user.role === 'institute_admin') {
-                return res.redirect(`${frontendUrl}/institute/login?error=${encodeURIComponent('Please sign in at /institute/login')}`);
+            // Institute portal Google Sign-In always issues a 6-digit Email OTP challenge
+            if (isInstitutePortal || user.role === 'institute_admin') {
+                if (user.role !== 'institute_admin') {
+                    return res.redirect(`${frontendUrl}/institute/login?error=${encodeURIComponent('No institute admin account found for this Google email.')}`);
+                }
+                if (user.isBlocked || user.status === 'blocked' || user.status === 'suspended') {
+                    return res.redirect(`${frontendUrl}/institute/login?error=${encodeURIComponent('This institute admin account is disabled.')}`);
+                }
+                if (!isInstitutePortal) {
+                    return res.redirect(`${frontendUrl}/institute/login?error=${encodeURIComponent('Please sign in at /institute/login')}`);
+                }
+                try {
+                    const otp = generateInstituteOtp();
+                    user.instituteOtpHash = hashOtp(otp);
+                    user.instituteOtpExpiresAt = new Date(Date.now() + INSTITUTE_OTP_TTL_MS);
+                    await user.save();
+
+                    try {
+                        await sendEmail({
+                            email: user.email,
+                            subject: 'OpenHW Studio Institute Login Code',
+                            message: `Your one-time verification code for the OpenHW Studio Institute Portal is: ${otp}\n\nThis code expires in 10 minutes.`,
+                        });
+                    } catch (mailErr) {
+                        console.warn('[Google OAuth:Institute] Email send fallback:', mailErr.message);
+                    }
+
+                    const pendingToken = signPendingInstituteToken({
+                        id: user._id,
+                        instituteId: user.instituteId,
+                    });
+                    return res.redirect(
+                        `${frontendUrl}/institute/login?otpToken=${encodeURIComponent(pendingToken)}&emailMasked=${encodeURIComponent(maskEmail(user.email))}`,
+                    );
+                } catch (otpErr) {
+                    return res.redirect(`${frontendUrl}/institute/login?error=${encodeURIComponent(otpErr.message || 'Failed to initiate OTP verification.')}`);
+                }
             }
 
             // Strict Role Conflict Enforcement

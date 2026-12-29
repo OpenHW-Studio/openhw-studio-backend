@@ -20,4 +20,6 @@ const classSchema = new mongoose.Schema({
   campusLastSeenAt: { type: Date, default: null },
 }, { timestamps: true });
 
+classSchema.index({ instituteId: 1, archived: 1 });
+
 export default mongoose.model("Class", classSchema);
